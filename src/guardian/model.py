@@ -1,0 +1,63 @@
+from dataclasses import dataclass
+from enum import Enum
+
+
+class EntityKind(str, Enum):
+    CLASS = "class"
+    FUNCTION = "function"
+    METHOD = "method"
+
+
+@dataclass(frozen=True, slots=True)
+class Entity:
+    path: str
+    qualified_name: str
+    kind: EntityKind
+    line: int
+    end_line: int
+    signature: str
+    structural_hash: str
+    bases: tuple[str, ...] = ()
+    is_async: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Import:
+    module: str
+    name: str | None
+    alias: str | None
+    level: int
+    line: int
+    scope: str
+
+
+@dataclass(frozen=True, slots=True)
+class ParseIssue:
+    path: str
+    message: str
+    line: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class FileSnapshot:
+    path: str
+    entities: tuple[Entity, ...] = ()
+    imports: tuple[Import, ...] = ()
+    issues: tuple[ParseIssue, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class RepositorySnapshot:
+    files: tuple[FileSnapshot, ...]
+
+    @property
+    def entities(self) -> tuple[Entity, ...]:
+        return tuple(entity for file in self.files for entity in file.entities)
+
+    @property
+    def imports(self) -> tuple[Import, ...]:
+        return tuple(item for file in self.files for item in file.imports)
+
+    @property
+    def issues(self) -> tuple[ParseIssue, ...]:
+        return tuple(issue for file in self.files for issue in file.issues)
