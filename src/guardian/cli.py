@@ -7,8 +7,9 @@ from pathlib import Path
 from guardian.checks import check_duplicates
 from guardian.diff import compare_snapshots
 from guardian.graph import dependency_edges, new_cycle_edges
+from guardian.lint import lint_worktree
 from guardian.model import RepositorySnapshot
-from guardian.snapshot import snapshot_revision, snapshot_worktree
+from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
 
 
 def print_snapshot(snapshot: RepositorySnapshot) -> None:
@@ -75,7 +76,7 @@ def print_diff(
     for kind, count in sorted(counts.items()):
         print(f"  {kind}: {count}")
 
-    print("\nVerdict: UNKNOWN — degradation checks not implemented")
+    print("\nVerdict: UNKNOWN — diff is descriptive; use check or audit")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -96,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     commands.add_parser("snapshot")
+    commands.add_parser("audit")
 
     for command in ("diff", "check"):
         comparison = commands.add_parser(command)
@@ -109,18 +111,20 @@ def main(argv: list[str] | None = None) -> int:
             print_snapshot(snapshot_worktree(args.repo))
             return 0
 
-        before = snapshot_revision(args.repo, args.base)
+        audit = args.command == "audit"
+        before = RepositorySnapshot(files=()) if audit else snapshot_revision(args.repo, args.base)
+        target = None if audit else args.target
 
-        after = (
-            snapshot_revision(args.repo, args.target)
-            if args.target
-            else snapshot_worktree(args.repo)
-        )
+        after = snapshot_revision(args.repo, target) if target else snapshot_worktree(args.repo)
 
-        if args.command == "check":
+        if args.command in ("check", "audit"):
             findings = check_duplicates(before, after)
             for group in findings:
-                print("RISK — increased exact structural duplication")
+                print(
+                    "RISK — exact structural duplication"
+                    if audit
+                    else "RISK — increased exact structural duplication"
+                )
                 for entity in group:
                     print(f"  {entity.path}:{entity.line}::{entity.qualified_name}")
             for issue in (*before.issues, *after.issues):
@@ -128,14 +132,23 @@ def main(argv: list[str] | None = None) -> int:
             cycles = new_cycle_edges(dependency_edges(before), dependency_edges(after))
             for cycle in cycles:
                 print("RISK — new edge participates in import cycle: " + " -> ".join(cycle))
-            verdict = (
-                "RISK"
-                if findings or cycles
-                else "UNKNOWN"
-                if before.issues or after.issues
-                else "PASS"
+            # Ruff checks the whole current worktree, not a historical revision.
+            diagnostics, unavailable = (
+                ([], "Ruff revision analysis not supported")
+                if target
+                else lint_worktree(repository_root(args.repo), after)
             )
-            print(f"Verdict: {verdict} — exact clone growth and static import cycle checks only")
+            for diagnostic in diagnostics:
+                print(f"RISK — Ruff {diagnostic}")
+            if unavailable:
+                print(f"UNKNOWN — {unavailable}")
+            incomplete = bool(before.issues or after.issues or unavailable)
+            verdict = (
+                "RISK" if findings or cycles or diagnostics else "UNKNOWN" if incomplete else "PASS"
+            )
+            print(f"Verdict: {verdict} — structural checks and current-worktree Ruff")
+            if incomplete:
+                print("Coverage: incomplete")
             return 0
 
         print_diff(before, after)

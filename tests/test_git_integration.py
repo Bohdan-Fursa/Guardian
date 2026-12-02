@@ -132,3 +132,29 @@ def test_cli_check(repo, capsys):
     (repo / "main.py").write_text(f"def a(x): return {body}\ndef b(x): return {body}\n")
     assert main(["--repo", str(repo), "check"]) == 0
     assert "Verdict: RISK" in capsys.readouterr().out
+
+
+def test_audit_existing_clone(repo, capsys, monkeypatch):
+    monkeypatch.setattr("guardian.cli.lint_worktree", lambda *args: ([], None))
+    body = "(x + 1) * (x + 2) + (x + 3) * (x + 4)"
+    (repo / "main.py").write_text(f"def a(x): return {body}\ndef b(x): return {body}\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Existing clone")
+    assert main(["--repo", str(repo), "check"]) == 0
+    assert "Verdict: PASS" in capsys.readouterr().out
+    assert main(["--repo", str(repo), "audit"]) == 0
+    assert "Verdict: RISK" in capsys.readouterr().out
+
+
+def test_audit_missing_ruff(repo, capsys, monkeypatch):
+    monkeypatch.setattr("guardian.cli.lint_worktree", lambda *args: ([], "Ruff unavailable"))
+    assert main(["--repo", str(repo), "audit"]) == 0
+    assert "Verdict: UNKNOWN" in capsys.readouterr().out
+
+
+def test_audit_lint_diagnostic(repo, capsys, monkeypatch):
+    monkeypatch.setattr(
+        "guardian.cli.lint_worktree", lambda *args: (["main.py:1: F821 name"], None)
+    )
+    assert main(["--repo", str(repo), "audit"]) == 0
+    assert "Verdict: RISK" in capsys.readouterr().out
