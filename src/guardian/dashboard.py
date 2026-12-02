@@ -90,6 +90,8 @@ def print_dashboard(before, after, findings, diagnostics, unavailable, rules, ro
                 "branch_removed",
                 "exception_suppressed",
                 "call_removed",
+                "control_bypass",
+                "control_restricted",
             },
         ),
         (

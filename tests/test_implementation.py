@@ -41,3 +41,23 @@ def test_duplicate_identity():
 
 def test_parse_error():
     assert codes("def f():\n    return work()", "def f(") == {"parse_issue"}
+
+
+@pytest.mark.parametrize('exit_statement', ['break', 'continue', 'return None'])
+def test_new_exit_bypasses_existing_loop_operations(exit_statement):
+    old = 'async def f(items):\n    for item in items:\n        await work(item)\n'
+    new = old.replace(
+        '        await', f'        if blocked(item):\n            {exit_statement}\n        await'
+    )
+    assert 'control_bypass' in codes(old, new)
+
+
+def test_existing_operation_becomes_conditional():
+    old = 'async def f(x):\n    await work(x)\n'
+    new = 'async def f(x):\n    if x:\n        await work(x)\n'
+    assert 'control_restricted' in codes(old, new)
+
+
+def test_new_terminal_return_does_not_bypass():
+    old = 'def f():\n    work()\n'
+    assert 'control_bypass' not in codes(old, old + '    return 1\n')

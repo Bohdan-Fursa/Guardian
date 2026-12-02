@@ -118,6 +118,7 @@ def main(argv: list[str] | None = None) -> int:
     runner.add_argument("agent", choices=["codex"])
     runner.add_argument("--verify", required=True)
     runner.add_argument("--timeout", type=int, default=60)
+    runner.add_argument("--retries", type=int, choices=range(4), default=3)
     runner.add_argument("prompt")
     pdg = commands.add_parser("pdg")
     pdg.add_argument("before", type=Path)
@@ -163,7 +164,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "run":
-            return run(args.repo, args.prompt, args.verify, args.timeout)
+            return run(args.repo, args.prompt, args.verify, args.timeout, retries=args.retries)
         if args.command == "pdg":
             if args.repair_preview:
                 block_preview(args.before, args.after, args.function)

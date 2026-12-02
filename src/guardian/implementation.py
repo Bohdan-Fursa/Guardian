@@ -3,6 +3,8 @@
 import ast
 from collections import Counter
 
+from guardian.control_flow import changes as flow_changes
+from guardian.control_flow import profile as flow_profile
 from guardian.model import ImplementationProfile
 
 
@@ -47,7 +49,7 @@ def profile(node):
             suppressed += 1
         pending.extend(ast.iter_child_nodes(item))
     return ImplementationProfile(
-        _stub(node.body), guards, branches, suppressed, tuple(sorted(calls.items()))
+        _stub(node.body), guards, branches, suppressed, tuple(sorted(calls.items())), flow_profile(node)
     )
 
 
@@ -88,6 +90,11 @@ def regressions(before, after, excluded, protected_tests):
         ):
             if lost > 0:
                 yield code, "RISK", f"{label} ({lost}): {location}"
+        bypasses, restricted = flow_changes(a.flow, b.flow)
+        if bypasses:
+            yield "control_bypass", "RISK", f"new exit may bypass existing operations ({bypasses}): {location}"
+        if restricted:
+            yield "control_restricted", "RISK", f"existing operations under changed controls ({restricted}): {location}"
         removed = Counter(dict(a.calls)) - Counter(dict(b.calls))
         if removed:
             details = ", ".join(f"{name} ({count})" for name, count in sorted(removed.items()))

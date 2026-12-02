@@ -23,6 +23,7 @@ class ImplementationProfile:
     branches: int
     suppressed: int
     calls: tuple[tuple[str, int], ...]
+    flow: tuple = ((), ())
 
 
 @dataclass(frozen=True, slots=True)

@@ -21,13 +21,14 @@ class Operations(list):
         self.successors = defaultdict(set)
         self.opaque = []
         self.weak_writes = set()
+        self.branch_paths = []
 
 
 def operations(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Operations:
     result = Operations()
     indices = {}
 
-    def visit(body, controls=()):
+    def visit(body, controls=(), branch_path=()):
         for stmt in body:
             # Nested scopes and unsupported compound statements are opaque.
             fields = ('body', 'orelse') if isinstance(
@@ -53,6 +54,7 @@ def operations(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Operations:
             names = list(names_in(header))
             index = len(result)
             indices[id(stmt)] = index
+            result.branch_paths.append(branch_path)
             if not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
                 result.weak_writes.add(index)
             result.append(Operation(
@@ -62,7 +64,7 @@ def operations(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Operations:
                 controls,
             ))
             for field in fields:
-                visit(getattr(stmt, field), (*controls, index))
+                visit(getattr(stmt, field), (*controls, index), (*branch_path, (index, field)))
 
     visit(function.body)
 
