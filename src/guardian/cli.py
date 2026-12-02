@@ -6,6 +6,7 @@ from pathlib import Path
 
 from guardian.checks import check_duplicates
 from guardian.diff import compare_snapshots
+from guardian.graph import dependency_edges, new_cycle_edges
 from guardian.model import RepositorySnapshot
 from guardian.snapshot import snapshot_revision, snapshot_worktree
 
@@ -59,6 +60,13 @@ def print_diff(
 
         for path in result.excluded_paths:
             print(f"  UNKNOWN {path}")
+
+    old_edges, new_edges = dependency_edges(before), dependency_edges(after)
+    print("\nInternal dependency changes:")
+    for edge in sorted(new_edges - old_edges):
+        print(f"  + {edge.source} -> {edge.target}")
+    for edge in sorted(old_edges - new_edges):
+        print(f"  - {edge.source} -> {edge.target}")
 
     print("\nSummary:")
 
@@ -117,8 +125,17 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"  {entity.path}:{entity.line}::{entity.qualified_name}")
             for issue in (*before.issues, *after.issues):
                 print(f"UNKNOWN {issue.path}:{issue.line}: {issue.message}")
-            verdict = "RISK" if findings else "UNKNOWN" if before.issues or after.issues else "PASS"
-            print(f"Verdict: {verdict} — exact clone growth check only")
+            cycles = new_cycle_edges(dependency_edges(before), dependency_edges(after))
+            for cycle in cycles:
+                print("RISK — new edge participates in import cycle: " + " -> ".join(cycle))
+            verdict = (
+                "RISK"
+                if findings or cycles
+                else "UNKNOWN"
+                if before.issues or after.issues
+                else "PASS"
+            )
+            print(f"Verdict: {verdict} — exact clone growth and static import cycle checks only")
             return 0
 
         print_diff(before, after)
