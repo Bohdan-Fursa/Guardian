@@ -21,6 +21,7 @@ from guardian.mutation import benchmark
 from guardian.pdg import report as pdg_report
 from guardian.policy import load_rules
 from guardian.repair import repair
+from guardian.runner import run
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
 
 
@@ -113,6 +114,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     commands.add_parser("snapshot")
+    runner = commands.add_parser("run")
+    runner.add_argument("agent", choices=["codex"])
+    runner.add_argument("--verify", required=True)
+    runner.add_argument("--timeout", type=int, default=60)
+    runner.add_argument("prompt")
     pdg = commands.add_parser("pdg")
     pdg.add_argument("before", type=Path)
     pdg.add_argument("after", type=Path)
@@ -156,6 +162,8 @@ def main(argv: list[str] | None = None) -> int:
     started = perf_counter()
 
     try:
+        if args.command == "run":
+            return run(args.repo, args.prompt, args.verify, args.timeout)
         if args.command == "pdg":
             if args.repair_preview:
                 block_preview(args.before, args.after, args.function)
