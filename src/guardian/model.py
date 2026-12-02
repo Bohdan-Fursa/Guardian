@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from enum import Enum
 
+from guardian.calls import InvalidCall
+
 
 class EntityKind(str, Enum):
     CLASS = "class"
@@ -45,6 +47,7 @@ class FileSnapshot:
     entities: tuple[Entity, ...] = ()
     imports: tuple[Import, ...] = ()
     issues: tuple[ParseIssue, ...] = ()
+    invalid_calls: tuple[InvalidCall, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

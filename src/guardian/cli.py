@@ -139,6 +139,24 @@ def main(argv: list[str] | None = None) -> int:
                     f"RISK — previously resolved imported symbol missing: "
                     f"{ref.source}::{ref.scope or '<module>'} -> {ref.module}.{ref.name}"
                 )
+            old_calls = Counter(
+                (file.path, call.name, call.positional, call.keywords)
+                for file in before.files
+                for call in file.invalid_calls
+            )
+            call_risks = []
+            for file in after.files:
+                if any(issue.path == file.path for issue in before.issues):
+                    continue
+                for call in file.invalid_calls:
+                    key = (file.path, call.name, call.positional, call.keywords)
+                    if old_calls[key]:
+                        old_calls[key] -= 1
+                    else:
+                        call_risks.append(call)
+                        print(
+                            f"RISK — incompatible direct call: {file.path}:{call.line}::{call.name}"
+                        )
             # Ruff checks the whole current worktree, not a historical revision.
             diagnostics, unavailable = (
                 ([], "Ruff revision analysis not supported")
@@ -152,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
             incomplete = bool(before.issues or after.issues or unavailable)
             verdict = (
                 "RISK"
-                if findings or cycles or diagnostics or removed
+                if findings or cycles or diagnostics or removed or call_risks
                 else "UNKNOWN"
                 if incomplete
                 else "PASS"

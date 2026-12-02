@@ -4,6 +4,7 @@ import hashlib
 import io
 import tokenize
 
+from guardian.calls import invalid_calls
 from guardian.model import (
     Entity,
     EntityKind,
@@ -141,6 +142,7 @@ def parse_source(source: str, path: str) -> FileSnapshot:
         path=path,
         entities=tuple(collector.entities),
         imports=tuple(collector.imports),
+        invalid_calls=invalid_calls(tree),
     )
 
 
