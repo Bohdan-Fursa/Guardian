@@ -1,14 +1,295 @@
 
-### Strict checks and optional Git hook
+<div align="center">
 
-`guardian check --strict` and `guardian audit --strict` return 0 for PASS,
-1 for RISK, and 2 for incomplete analysis or execution errors. Without
-`--strict`, findings remain advisory. Incomplete coverage takes precedence
-in the exit code even if the displayed verdict is RISK.
+# GUARDIAN
 
-To opt in to a local pre-commit hook, first check `git config --get core.hooksPath`.
-If no custom hooks path is configured and no existing pre-commit hook exists,
-copy `scripts/pre-commit` to `.git/hooks/pre-commit`. The hook refuses unstaged
-tracked changes and non-ignored untracked files, then runs a strict full audit.
-It is intentionally conservative, does not support partial staging, and can
-be bypassed with Git's `--no-verify`. It does not replace CI or tests.
+### THE FIREWALL AGAINST VIBE CODING.
+
+**AI agents write code. Guardian makes sure they don't quietly destroy it.**
+
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![License](https://img.shields.io/badge/License-TBD-lightgrey?style=flat-square)](#)
+[![Status](https://img.shields.io/badge/Status-Experimental-orange?style=flat-square)](#)
+
+<br>
+
+*Let AI build. Don't let it break.*
+
+</div>
+
+---
+
+## What is Guardian?
+
+Guardian is an independent code integrity layer designed to detect, investigate, and help prevent software regressions introduced by AI coding agents.
+
+Modern AI agents can generate impressive amounts of code. But generating code is not the same as preserving software integrity.
+
+A seemingly harmless change can silently remove important conditions, weaken tests, introduce architectural violations, duplicate existing implementations, or fundamentally alter established behavior.
+
+Guardian approaches this problem differently.
+
+Instead of trusting the agent to evaluate its own work, Guardian independently analyzes changes against a known Git baseline.
+
+**Its job is not to write better code. Its job is to make sure new code doesn't make existing software worse.**
+
+## The Architecture
+
+```text
+              AI CODING AGENT
+                     |
+                     v
+             +---------------+
+             |    GUARDIAN   |
+             +---------------+
+                     |
+             Independent Analysis
+                     |
+          +----------+----------+
+          |          |          |
+          v          v          v
+       Structure  Behavior  Architecture
+          |          |          |
+          +----------+----------+
+                     |
+                     v
+              VERDICT ENGINE
+                     |
+             +-------+-------+
+             |               |
+             v               v
+            PASS            RISK
+             |               |
+             v               v
+          Continue       Investigation
+                             |
+                             v
+                     Deterministic Repair
+                             |
+                             v
+                       Verification
+```
+
+## Core Capabilities
+
+### 01 — Structural Integrity
+
+Analyzes changes between a Git baseline and the current working tree.
+
+- Removed functions and symbols.
+- Weakened assertions.
+- Removed tests.
+- Incompatible direct calls.
+- Increased structural duplication.
+- New import cycles.
+- Forbidden architectural dependencies.
+- Suspicious complexity growth.
+
+### 02 — Control-Flow & Dependency Analysis
+
+Guardian builds approximate structural representations of Python programs.
+
+- Control-flow relationships.
+- Data dependencies.
+- Control dependencies.
+- Changed and missing operations.
+- Dependency-based grouping of modifications.
+
+The analysis is conservative and does not claim complete semantic equivalence.
+
+### 03 — Behavioral Analysis
+
+Includes a bounded interpreter for a restricted subset of Python.
+
+It can compare supported functions without executing arbitrary source code.
+
+- Bounded input generation.
+- Restricted expression evaluation.
+- Comparison of observable results.
+- Explicit handling of unsupported constructs.
+- Execution budgets and safety limits.
+
+### 04 — Deterministic Repair
+
+Guardian can attempt to restore certain deleted safeguards from a Git baseline.
+
+Supported operations include narrowly matched restoration of:
+
+- Deleted guards.
+- Simple assignments.
+- Selected dependent code regions through repair previews.
+
+Repairs are subject to structural checks and optional regression verification.
+
+Ambiguous transformations are rejected rather than guessed.
+
+### 05 — AI Agent Integration
+
+An experimental execution workflow for Codex.
+
+1. Capture the original Git baseline.
+2. Run the coding agent.
+3. Execute an explicitly supplied verification command.
+4. Analyze the resulting changes.
+5. Attempt supported deterministic repairs.
+6. Send independent diagnostic feedback.
+7. Retry within a bounded budget.
+
+The agent receives evidence about its changes instead of relying exclusively on its own judgment.
+
+---
+
+## Installation
+
+**Requirements**
+
+- Python 3.11+
+- Git
+- Optional: Ruff and pytest
+- Codex CLI for agent integration
+
+```bash
+git clone https://github.com/Bohdan-Fursa/Guardian.git
+cd Guardian
+
+python -m venv .venv
+source .venv/bin/activate
+
+pip install -e ".[dev]"
+```
+
+## Usage
+
+### Repository inspection
+
+```bash
+guardian snapshot
+```
+
+### Check changes
+
+```bash
+guardian check
+```
+
+Strict verification:
+
+```bash
+guardian check --strict
+```
+
+### Full repository audit
+
+```bash
+guardian audit --strict
+```
+
+### Structural diff
+
+```bash
+guardian diff --base HEAD
+```
+
+### Repair preview
+
+```bash
+guardian repair --dry-run
+```
+
+Apply supported repairs:
+
+```bash
+guardian repair --apply
+```
+
+### Behavioral comparison
+
+```bash
+guardian behavior before.py after.py function_name
+```
+
+### Dependency analysis
+
+```bash
+guardian pdg before.py after.py function_name
+```
+
+### Run an AI coding agent
+
+```bash
+guardian run codex \
+    --retries 3 \
+    --verify "python -m pytest -q" \
+    --timeout 60 \
+    "Implement the requested feature"
+```
+
+---
+
+## Safety Principles
+
+| Principle | Implementation |
+|---|---|
+| Independence | Analysis is performed outside the coding agent |
+| Traceability | Changes are compared against a Git baseline |
+| Conservatism | Ambiguous repairs are rejected |
+| Verification | Explicit regression checks |
+| Bounded execution | Analysis and retry budgets |
+| Transparency | Incomplete analysis is reported as unknown |
+
+### Verdicts
+
+Strict checks use explicit exit codes:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | PASS |
+| `1` | RISK or BLOCK |
+| `2` | Incomplete analysis or execution error |
+
+Incomplete coverage takes precedence over a displayed risk verdict.
+
+---
+
+## Current Limitations
+
+Guardian is experimental and actively evolving.
+
+- Python-focused analysis.
+- No general semantic equivalence proof.
+- No complete program-wide alias or control-flow analysis.
+- No guarantee of detecting every behavioral regression.
+- Automatic repair is deliberately limited.
+- AI agent integration currently targets Codex.
+
+Guardian is intended to complement existing tests, linters, code review, and CI pipelines — not replace them.
+
+---
+
+## Project Direction
+
+The long-term objective is to develop an independent verification and integrity layer for AI-assisted software engineering.
+
+Two fundamental capabilities drive the project:
+
+**DETECTION**
+
+Identify structural and behavioral degradation before it becomes part of the codebase.
+
+**REPAIR**
+
+Use deterministic, verifiable transformations to restore supported functionality without relying on another AI-generated guess.
+
+The broader idea is to move beyond the assumption that an AI-generated implementation is correct simply because it compiles or passes its tests.
+
+---
+
+<div align="center">
+
+### GUARDIAN
+
+**YOU SHALL NOT PASS!**
+
+*The firewall against vibe coding.*
+
+</div>
