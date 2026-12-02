@@ -125,3 +125,10 @@ def test_cli_invalid_revision(repo, capsys):
 
     assert result == 2
     assert capsys.readouterr().err
+
+
+def test_cli_check(repo, capsys):
+    body = "(x + 1) * (x + 2) + (x + 3) * (x + 4)"
+    (repo / "main.py").write_text(f"def a(x): return {body}\ndef b(x): return {body}\n")
+    assert main(["--repo", str(repo), "check"]) == 0
+    assert "Verdict: RISK" in capsys.readouterr().out

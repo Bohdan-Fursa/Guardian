@@ -132,3 +132,8 @@ def test_same_name_different_files():
 
     assert len(result.changes) == 1
     assert result.changes[0].before[0].path == "a.py"
+
+
+def test_duplicate_definitions_formatting_ignored():
+    source = "def run(): pass\ndef run(): return 1\n"
+    assert not compare({"a.py": source}, {"a.py": "\n\n" + source}).changes

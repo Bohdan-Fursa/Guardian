@@ -1,4 +1,5 @@
 import ast
+import copy
 import hashlib
 import io
 import tokenize
@@ -15,6 +16,15 @@ from guardian.model import (
 def structural_hash(node: ast.AST) -> str:
     structure = ast.dump(node, include_attributes=False)
     return hashlib.sha256(structure.encode("utf-8")).hexdigest()
+
+
+def clone_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    # Ignore tiny functions, including wrappers and stubs.
+    if sum(1 for stmt in node.body for _ in ast.walk(stmt)) < 20:
+        return None
+    normalized = copy.copy(node)
+    normalized.name = "_"
+    return structural_hash(normalized)
 
 
 class _Collector(ast.NodeVisitor):
@@ -69,6 +79,7 @@ class _Collector(ast.NodeVisitor):
                 signature=signature,
                 structural_hash=structural_hash(node),
                 is_async=isinstance(node, ast.AsyncFunctionDef),
+                clone_hash=clone_hash(node),
             )
         )
         self.scope.append((node.name, kind))

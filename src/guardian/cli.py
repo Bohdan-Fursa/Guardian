@@ -4,6 +4,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+from guardian.checks import check_duplicates
 from guardian.diff import compare_snapshots
 from guardian.model import RepositorySnapshot
 from guardian.snapshot import snapshot_revision, snapshot_worktree
@@ -88,9 +89,10 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser("snapshot")
 
-    diff = commands.add_parser("diff")
-    diff.add_argument("--base", default="HEAD")
-    diff.add_argument("--target")
+    for command in ("diff", "check"):
+        comparison = commands.add_parser(command)
+        comparison.add_argument("--base", default="HEAD")
+        comparison.add_argument("--target")
 
     args = parser.parse_args(argv)
 
@@ -106,6 +108,18 @@ def main(argv: list[str] | None = None) -> int:
             if args.target
             else snapshot_worktree(args.repo)
         )
+
+        if args.command == "check":
+            findings = check_duplicates(before, after)
+            for group in findings:
+                print("RISK — increased exact structural duplication")
+                for entity in group:
+                    print(f"  {entity.path}:{entity.line}::{entity.qualified_name}")
+            for issue in (*before.issues, *after.issues):
+                print(f"UNKNOWN {issue.path}:{issue.line}: {issue.message}")
+            verdict = "RISK" if findings else "UNKNOWN" if before.issues or after.issues else "PASS"
+            print(f"Verdict: {verdict} — exact clone growth check only")
+            return 0
 
         print_diff(before, after)
         return 0

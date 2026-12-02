@@ -19,6 +19,7 @@ class Entity:
     structural_hash: str
     bases: tuple[str, ...] = ()
     is_async: bool = False
+    clone_hash: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

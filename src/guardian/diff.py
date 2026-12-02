@@ -67,7 +67,9 @@ def compare_snapshots(
         current = tuple(new.get(key, ()))
 
         if len(previous) > 1 or len(current) > 1:
-            if previous != current:
+            if tuple(e.structural_hash for e in previous) != tuple(
+                e.structural_hash for e in current
+            ):
                 changes.append(
                     EntityChange(
                         ChangeKind.AMBIGUOUS,
