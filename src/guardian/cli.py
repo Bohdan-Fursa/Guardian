@@ -4,8 +4,12 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from time import perf_counter
 
 from guardian.architecture import ForbiddenDependency, complexity_growth
+from guardian.behavior import compare as compare_behavior
+from guardian.behavior_integration import behavior_findings
+from guardian.dashboard import print_dashboard
 from guardian.diff import compare_snapshots
 from guardian.engine import detect
 from guardian.graph import dependency_edges
@@ -102,10 +106,14 @@ def main(argv: list[str] | None = None) -> int:
 
     commands = parser.add_subparsers(
         dest="command",
-        required=True,
+        required=False,
     )
 
     commands.add_parser("snapshot")
+    behavior = commands.add_parser("behavior")
+    behavior.add_argument("before", type=Path)
+    behavior.add_argument("after", type=Path)
+    behavior.add_argument("function")
     bench = commands.add_parser("benchmark")
     bench.add_argument("--count", type=int, default=0)
     bench.add_argument("--seed", type=int, default=0)
@@ -125,7 +133,19 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    dashboard = args.command is None
+    if dashboard:
+        args.command = "check"
+        args.base, args.target, args.strict, args.forbid = "HEAD", None, True, []
+    started = perf_counter()
+
     try:
+        if args.command == "behavior":
+            result = compare_behavior(
+                args.before.read_text(), args.after.read_text(), args.function
+            )
+            print(json.dumps(result, indent=2))
+            return {"MATCHED": 0, "CHANGED": 1}.get(result["status"], 2)
         if args.command == "benchmark":
             if args.count < 0:
                 parser.error("--count must be nonnegative")
@@ -151,14 +171,27 @@ def main(argv: list[str] | None = None) -> int:
                 ForbiddenDependency(*pair) for pair in args.forbid
             )
             findings = detect(before, after, rules, audit=audit)
-            for finding in findings:
-                print(f"{finding.severity} — {finding.message}")
+            if not audit:
+                findings += behavior_findings(before, after)
             # Ruff checks the whole current worktree, not a historical revision.
             diagnostics, unavailable = (
                 ([], "Ruff revision analysis not supported")
                 if target
                 else lint_worktree(repository_root(args.repo), after)
             )
+            if dashboard:
+                print_dashboard(
+                    before,
+                    after,
+                    findings,
+                    diagnostics,
+                    unavailable,
+                    rules,
+                    repository_root(args.repo),
+                    perf_counter() - started,
+                )
+            for finding in findings:
+                print(f"{finding.severity} — {finding.message}")
             for diagnostic in diagnostics:
                 print(f"RISK — Ruff {diagnostic}")
             if unavailable:
@@ -173,7 +206,9 @@ def main(argv: list[str] | None = None) -> int:
                 if incomplete
                 else "PASS"
             )
-            print(f"Verdict: {verdict} — structural checks and current-worktree Ruff")
+            print(
+                f"Verdict: {verdict} — structural checks, bounded behavior checks (comparison only), and current-worktree Ruff"
+            )
             if incomplete:
                 print("Coverage: incomplete")
             if args.strict:

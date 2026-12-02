@@ -7,6 +7,8 @@ from pathlib import PurePosixPath
 from guardian.architecture import ForbiddenDependency, forbidden_edges
 from guardian.checks import check_duplicates
 from guardian.graph import dependency_edges, new_cycle_edges
+from guardian.growth import growth_findings
+from guardian.implementation import regressions
 from guardian.model import RepositorySnapshot
 from guardian.symbols import removed_symbol_references
 
@@ -61,6 +63,7 @@ def detect(
 ) -> tuple[Finding, ...]:
     result = []
     edges = dependency_edges(after)
+    old_edges = dependency_edges(before)
     for edge in forbidden_edges(edges, rules):
         result.append(
             Finding(
@@ -79,7 +82,7 @@ def detect(
         result.append(
             Finding("parse_issue", "UNKNOWN", f"{issue.path}:{issue.line}: {issue.message}")
         )
-    for cycle in new_cycle_edges(dependency_edges(before), edges):
+    for cycle in new_cycle_edges(old_edges, edges):
         result.append(
             Finding("cycle", "RISK", "new edge participates in import cycle: " + " -> ".join(cycle))
         )
@@ -119,4 +122,11 @@ def detect(
             Finding("removed_test", "RISK", f"test definition missing: {path}::{name} ({count})")
         )
     result.extend(_assertion_findings(before, after, excluded))
+    result.extend(
+        Finding(*item)
+        for item in regressions(before, after, excluded, set(_test_counts(before, excluded)))
+    )
+    result.extend(
+        Finding(*item) for item in growth_findings(before, after, excluded, old_edges, edges)
+    )
     return tuple(result)

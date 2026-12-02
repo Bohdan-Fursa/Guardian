@@ -181,3 +181,25 @@ def test_forbidden_dependency_blocks(repo, capsys, monkeypatch):
     (repo / "helper.py").write_text("value = 1\n")
     assert main(["--repo", str(repo), "check", "--strict", "--forbid", "main.py", "helper.py"]) == 1
     assert "Verdict: BLOCK" in capsys.readouterr().out
+
+
+def test_default_dashboard(repo, capsys, monkeypatch):
+    monkeypatch.setattr("guardian.cli.lint_worktree", lambda *args: ([], None))
+    assert main(["--repo", str(repo)]) == 0
+    output = capsys.readouterr().out
+    assert "HEAD -> worktree" in output
+    assert "Duplicate growth" in output
+    assert "Verdict: PASS" in output
+    assert "\033[" not in output
+    monkeypatch.setattr("guardian.cli.lint_worktree", lambda *args: ([], "missing"))
+    assert main(["--repo", str(repo)]) == 2
+    assert "Verdict: UNKNOWN" in capsys.readouterr().out
+
+
+def test_behavior_check(repo, capsys, monkeypatch):
+    monkeypatch.setattr("guardian.cli.lint_worktree", lambda *args: ([], None))
+    (repo / "main.py").write_text("def run(): return 2\n")
+    assert main(["--repo", str(repo), "check", "--strict"]) == 1
+    output = capsys.readouterr().out
+    assert "isolated body differs: main.py::run" in output
+    assert "Verdict: RISK" in output

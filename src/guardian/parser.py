@@ -5,6 +5,8 @@ import io
 import tokenize
 
 from guardian.calls import invalid_calls
+from guardian.growth import body_metrics, logic_size
+from guardian.implementation import profile
 from guardian.model import (
     Entity,
     EntityKind,
@@ -147,6 +149,7 @@ class _Collector(ast.NodeVisitor):
             signature += f" -> {ast.unparse(node.returns)}"
 
         assertions, trivial = assertion_counts(node)
+        body_nodes, nesting_depth, logic_nodes = body_metrics(node)
         self.entities.append(
             Entity(
                 path=self.path,
@@ -159,6 +162,10 @@ class _Collector(ast.NodeVisitor):
                 is_async=isinstance(node, ast.AsyncFunctionDef),
                 clone_hash=clone_hash(node),
                 complexity=function_complexity(node),
+                implementation=profile(node),
+                body_nodes=body_nodes,
+                logic_nodes=logic_nodes,
+                nesting_depth=nesting_depth,
                 assertion_count=assertions,
                 trivial_assertion_count=trivial,
             )
@@ -224,6 +231,8 @@ def parse_source(source: str, path: str) -> FileSnapshot:
         imports=tuple(collector.imports),
         invalid_calls=invalid_calls(tree),
         ast_nodes=sum(1 for _ in ast.walk(tree)),
+        logic_nodes=logic_size(tree),
+        source=source if len(source) <= 65536 else None,
     )
 
 

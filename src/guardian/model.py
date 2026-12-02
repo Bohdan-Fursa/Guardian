@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
 
@@ -17,6 +17,15 @@ class EntityKind(str, Enum):
 
 
 @dataclass(frozen=True, slots=True)
+class ImplementationProfile:
+    stub: bool
+    guards: int
+    branches: int
+    suppressed: int
+    calls: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Entity:
     path: str
     qualified_name: str
@@ -31,6 +40,10 @@ class Entity:
     complexity: int | None = None
     assertion_count: int = 0
     trivial_assertion_count: int = 0
+    implementation: ImplementationProfile | None = None
+    body_nodes: int | None = None
+    nesting_depth: int | None = None
+    logic_nodes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +71,8 @@ class FileSnapshot:
     issues: tuple[ParseIssue, ...] = ()
     invalid_calls: tuple[InvalidCall, ...] = ()
     ast_nodes: int = 0
+    logic_nodes: int = 0
+    source: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
