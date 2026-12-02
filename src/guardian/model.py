@@ -29,6 +29,8 @@ class Entity:
     is_async: bool = False
     clone_hash: str | None = None
     complexity: int | None = None
+    assertion_count: int = 0
+    trivial_assertion_count: int = 0
 
 
 @dataclass(frozen=True, slots=True)

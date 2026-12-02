@@ -23,9 +23,40 @@ def clone_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     # Ignore tiny functions, including wrappers and stubs.
     if sum(1 for stmt in node.body for _ in ast.walk(stmt)) < 20:
         return None
-    normalized = copy.copy(node)
+    normalized = copy.deepcopy(node)
     normalized.name = "_"
+    normalize_parameters(normalized)
     return structural_hash(normalized)
+
+
+def normalize_parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+    # Only normalize flat bodies; other scopes retain exact clone matching.
+    unsupported = (
+        ast.FunctionDef,
+        ast.AsyncFunctionDef,
+        ast.ClassDef,
+        ast.Lambda,
+        ast.ListComp,
+        ast.SetComp,
+        ast.DictComp,
+        ast.GeneratorExp,
+        ast.Global,
+        ast.Nonlocal,
+        ast.Import,
+        ast.ImportFrom,
+        ast.Match,
+        ast.ExceptHandler,
+    )
+    body = [item for stmt in node.body for item in ast.walk(stmt)]
+    if node.decorator_list or any(isinstance(item, unsupported) for item in body):
+        return
+    args = node.args.posonlyargs + node.args.args + node.args.kwonlyargs
+    names = {arg.arg: f"@parameter:{i}" for i, arg in enumerate(args)}
+    for arg in args:
+        arg.arg = names[arg.arg]
+    for item in body:
+        if isinstance(item, ast.Name) and item.id in names:
+            item.id = names[item.id]
 
 
 class _Complexity(ast.NodeVisitor):
@@ -53,6 +84,21 @@ def function_complexity(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
     for statement in node.body:
         visitor.visit(statement)
     return visitor.score
+
+
+def assertion_counts(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int]:
+    pending = list(node.body)
+    total = trivial = 0
+    while pending:
+        item = pending.pop()
+        if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(item, ast.Assert):
+            total += 1
+            if isinstance(item.test, ast.Constant) and bool(item.test.value):
+                trivial += 1
+        pending.extend(ast.iter_child_nodes(item))
+    return total, trivial
 
 
 class _Collector(ast.NodeVisitor):
@@ -97,6 +143,7 @@ class _Collector(ast.NodeVisitor):
         if node.returns is not None:
             signature += f" -> {ast.unparse(node.returns)}"
 
+        assertions, trivial = assertion_counts(node)
         self.entities.append(
             Entity(
                 path=self.path,
@@ -109,6 +156,8 @@ class _Collector(ast.NodeVisitor):
                 is_async=isinstance(node, ast.AsyncFunctionDef),
                 clone_hash=clone_hash(node),
                 complexity=function_complexity(node),
+                assertion_count=assertions,
+                trivial_assertion_count=trivial,
             )
         )
         self.scope.append((node.name, kind))

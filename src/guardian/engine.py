@@ -32,6 +32,26 @@ def _test_counts(snapshot: RepositorySnapshot, excluded: set[str]) -> Counter:
     )
 
 
+def _assertion_findings(before, after, excluded):
+    old = _test_counts(before, excluded)
+    new = _test_counts(after, excluded)
+    previous = {(e.path, e.qualified_name): e for e in before.entities}
+    for entity in after.entities:
+        key = (entity.path, entity.qualified_name)
+        if old[key] != 1 or new[key] != 1:
+            continue
+        prior = previous[key]
+        if (
+            entity.assertion_count < prior.assertion_count
+            or entity.trivial_assertion_count > prior.trivial_assertion_count
+        ):
+            yield Finding(
+                "weakened_assertion",
+                "RISK",
+                f"assertion count decreased or truthy literal added: {key[0]}::{key[1]}",
+            )
+
+
 def detect(
     before: RepositorySnapshot,
     after: RepositorySnapshot,
@@ -98,4 +118,5 @@ def detect(
         result.append(
             Finding("removed_test", "RISK", f"test definition missing: {path}::{name} ({count})")
         )
+    result.extend(_assertion_findings(before, after, excluded))
     return tuple(result)

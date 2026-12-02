@@ -39,3 +39,20 @@ def test_unreadable_baseline_excluded():
 
 def test_clone_growth_from_two_to_three():
     assert len(check({"a.py": A + B}, {"a.py": A + B + B.replace("second", "third")})) == 1
+
+
+def test_renamed_parameter_clone():
+    renamed = B.replace("x", "value")
+    assert len(check({"a.py": A}, {"a.py": A + renamed})) == 1
+
+
+def test_external_names_preserved():
+    first = A.replace("x + 1", "external + 1")
+    second = B.replace("x + 1", "other + 1")
+    assert not check({}, {"a.py": first + second})
+
+
+def test_nested_scope_not_normalized():
+    first = A.replace("return ", "return (lambda x: x)(x) + ")
+    second = first.replace("first", "second").replace("x", "y")
+    assert not check({}, {"a.py": first + second})
