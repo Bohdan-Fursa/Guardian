@@ -9,8 +9,8 @@ from guardian.policy import load_rules
 from guardian.snapshot import python_files, repository_root, snapshot_sources
 
 
-def renamed_clone(node):
-    """Rename one parameter in a flat function; leave external names untouched."""
+def renamed_clone(node, *, local=False):
+    """Rename one binding in a flat function; leave external names untouched."""
     clone = ast.parse(ast.unparse(node)).body[0]
     unsupported = (
         ast.FunctionDef,
@@ -32,13 +32,27 @@ def renamed_clone(node):
     if any(isinstance(item, unsupported) for item in body_nodes):
         return None
     args = clone.args.posonlyargs + clone.args.args
-    if not args:
-        return None
-    old = args[0].arg
+    if local:
+        parameters = {arg.arg for arg in ast.walk(clone.args) if isinstance(arg, ast.arg)}
+        names = [
+            item.id
+            for item in body_nodes
+            if isinstance(item, ast.Name)
+            and isinstance(item.ctx, ast.Store)
+            and item.id not in parameters
+        ]
+        if not names:
+            return None
+        old = names[0]
+    else:
+        if not args:
+            return None
+        old = args[0].arg
     new = "_guardian_probe_parameter"
     if new in ast.unparse(clone):
         return None
-    args[0].arg = new
+    if not local:
+        args[0].arg = new
     for item in body_nodes:
         if isinstance(item, ast.Name) and item.id == old:
             item.id = new
@@ -81,6 +95,9 @@ def candidates(sources):
                         True,
                         source + "\n\n" + renamed,
                     )
+                local = renamed_clone(node, local=True)
+                if local is not None:
+                    yield "local_clone", f"{path}:{node.name}", True, source + "\n\n" + local
                 break
 
 

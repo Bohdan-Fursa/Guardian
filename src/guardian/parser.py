@@ -25,11 +25,11 @@ def clone_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
         return None
     normalized = copy.deepcopy(node)
     normalized.name = "_"
-    normalize_parameters(normalized)
+    normalize_bindings(normalized)
     return structural_hash(normalized)
 
 
-def normalize_parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+def normalize_bindings(node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
     # Only normalize flat bodies; other scopes retain exact clone matching.
     unsupported = (
         ast.FunctionDef,
@@ -54,6 +54,9 @@ def normalize_parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
     names = {arg.arg: f"@parameter:{i}" for i, arg in enumerate(args)}
     for arg in args:
         arg.arg = names[arg.arg]
+    for item in body:
+        if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store) and item.id not in names:
+            names[item.id] = f"@local:{len(names)}"
     for item in body:
         if isinstance(item, ast.Name) and item.id in names:
             item.id = names[item.id]

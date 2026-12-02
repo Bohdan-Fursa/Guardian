@@ -56,3 +56,10 @@ def test_nested_scope_not_normalized():
     first = A.replace("return ", "return (lambda x: x)(x) + ")
     second = first.replace("first", "second").replace("x", "y")
     assert not check({}, {"a.py": first + second})
+
+
+def test_local_clone():
+    first = A.replace(" return ", "\n    local = x + 5\n    return local + ")
+    second = first.replace("first", "second").replace("local", "value")
+    assert len(check({}, {"a.py": first + second})) == 1
+    assert not check({}, {"a.py": first + second.replace("value +", "external +")})
