@@ -62,3 +62,15 @@ def test_cart_nested_and_local_guards():
     expected = old.replace("def total(self):", "def total(self, discount=0):")
     assert restore_guards(old, new) == expected
     assert restore_guards(old, expected) == expected
+
+
+def test_restore_required_assignment():
+    from guardian.repair import restore_assignments
+
+    old = 'def f(x):\n    y = x + 1\n    z = y * 2\n    return z\n'
+    new = 'def f(x):\n    z = y * 2\n    return z + 3\n'
+    expected = new.replace('    z =', '    y = x + 1\n    z =')
+    assert restore_assignments(old, new) == expected
+    assert restore_assignments(old, expected) == expected
+    assert restore_assignments(old, new.replace('return z + 3', 'y = 4\n    return z')) != expected
+    assert restore_assignments(old.replace('x + 1', 'compute(x)'), new) == new

@@ -7,8 +7,10 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
+from guardian.block_repair import candidate as block_candidate
 from guardian.engine import detect
 from guardian.policy import load_rules
+from guardian.repair_verify import verify
 from guardian.snapshot import (
     repository_root,
     snapshot_revision,
@@ -189,15 +191,124 @@ def restore_guards(before: str, after: str) -> str:
     return result
 
 
-def repair(repo: Path, base: str, apply: bool) -> int:
+def restore_assignments(before: str, after: str) -> str:
+    """Restore a deleted pure assignment required by an unchanged next statement.
+
+    Restrict inference to straight-line function prefixes and names never
+    bound elsewhere in the new function. No calls or attribute access.
+    """
+    old = _functions(ast.parse(before))
+    new = _functions(ast.parse(after))
+    lines = after.splitlines(keepends=True)
+    original = before.splitlines(keepends=True)
+    edits = []
+    for name in sorted(old.keys() & new.keys()):
+        if len(old[name]) != 1 or len(new[name]) != 1:
+            continue
+        a, b = old[name][0], new[name][0]
+        if type(a) is not type(b) or a.decorator_list or b.decorator_list:
+            continue
+        if _key(a.args) != _key(b.args) or a.col_offset != b.col_offset:
+            continue
+        if ast.get_docstring(a, clean=False) != ast.get_docstring(b, clean=False):
+            continue
+        # Exclude scopes with dynamic binding, closures or explicit scope changes.
+        if any(isinstance(n, (ast.Global, ast.Nonlocal, ast.NamedExpr, ast.Lambda,
+                              ast.Import, ast.ImportFrom, ast.FunctionDef,
+                              ast.AsyncFunctionDef, ast.ClassDef))
+               for n in ast.walk(b) if n is not b):
+            continue
+        known = {arg.arg for arg in (*b.args.posonlyargs, *b.args.args, *b.args.kwonlyargs)}
+        bound = known | {n.id for n in ast.walk(b) if isinstance(n, ast.Name)
+                         and isinstance(n.ctx, (ast.Store, ast.Del))}
+        bound |= {n.name for n in ast.walk(b) if isinstance(n, ast.ExceptHandler) and n.name}
+        bound |= {n.name for n in ast.walk(b) if isinstance(n, (ast.MatchAs, ast.MatchStar)) and n.name}
+        bound |= {n.rest for n in ast.walk(b) if isinstance(n, ast.MatchMapping) and n.rest}
+        if b.args.vararg:
+            bound.add(b.args.vararg.arg)
+        if b.args.kwarg:
+            bound.add(b.args.kwarg.arg)
+        left, right = _body(a), _body(b)
+        i = j = 0
+        while i < len(left) and j < len(right):
+            x, y = left[i], right[j]
+            if _key(x) == _key(y):
+                if isinstance(x, ast.Assign) and all(isinstance(t, ast.Name) for t in x.targets):
+                    known.update(t.id for t in x.targets)
+                elif not _guard(x, known):
+                    break
+                i += 1
+                j += 1
+                continue
+            if not isinstance(x, ast.Assign) or len(x.targets) != 1:
+                break
+            target = x.targets[0]
+            if not isinstance(target, ast.Name) or target.id in bound:
+                break
+            allowed = (ast.Constant, ast.Name, ast.Load, ast.BinOp, ast.operator,
+                       ast.UnaryOp, ast.unaryop)
+            if not all(isinstance(n, allowed) and
+                       (not isinstance(n, ast.Name) or n.id in known)
+                       for n in ast.walk(x.value)):
+                break
+            if i + 1 >= len(left) or _key(left[i + 1]) != _key(y):
+                break
+            # Only direct RHS/return reads, not deferred or conditional reads.
+            expr = y.value if isinstance(y, (ast.Assign, ast.Return)) else None
+            if expr is None or not all(isinstance(n, allowed) for n in ast.walk(expr)):
+                break
+            if not any(isinstance(n, ast.Name) and n.id == target.id for n in ast.walk(expr)):
+                break
+            if sum(_key(t) == _key(y) for t in left) != 1 or sum(_key(t) == _key(y) for t in right) != 1:
+                break
+            if x.col_offset != y.col_offset or y.lineno <= b.lineno:
+                break
+            if x.end_lineno >= left[i + 1].lineno or (j and right[j - 1].end_lineno >= y.lineno):
+                break
+            chunk = original[x.lineno - 1:x.end_lineno]
+            if any("\t" in line for line in chunk) or "\t" in lines[y.lineno - 1]:
+                break
+            edits.append((y.lineno - 1, chunk))
+            known.add(target.id)
+            bound.add(target.id)
+            i += 1
+    for index, chunk in sorted(edits, reverse=True):
+        lines[index:index] = chunk
+    result = "".join(lines)
+    compile(result, "<repair>", "exec")
+    return result
+
+
+def _block_candidates(prior: str, current: str):
+    old = _functions(ast.parse(prior))
+    new = _functions(ast.parse(current))
+    for name in sorted(old.keys() & new.keys()):
+        if len(name) != 1 or len(old[name]) != 1 or len(new[name]) != 1:
+            continue
+        if _key(old[name][0]) == _key(new[name][0]):
+            continue
+        try:
+            updated = block_candidate(prior, current, name[0])
+        except (ValueError, SyntaxError, IndexError):
+            continue
+        if updated != current:
+            yield name[0], updated
+
+
+def repair(repo: Path, base: str, apply: bool, *, auto: bool = False,
+           verifier: str | None = None, timeout: int = 60) -> int:
+    if verifier and not auto:
+        raise ValueError("--verify requires --auto")
     root = repository_root(repo)
     before, after = snapshot_revision(root, base), snapshot_worktree(root)
     if before.issues or after.issues:
         raise ValueError("Repair refused: incomplete parse coverage")
     old = {file.path: file.source for file in before.files}
     sources = {file.path: file.source for file in after.files if file.source is not None}
+    initial = dict(sources)
     patches = []
-    for path, current in sources.copy().items():
+    eligible = {}
+    for path, current in sorted(sources.items()):
         prior = old.get(path)
         target = root / path
         if prior is None or prior == current or target.is_symlink():
@@ -206,7 +317,8 @@ def repair(repo: Path, base: str, apply: bool) -> int:
             continue
         if target.read_bytes() != current.encode("utf-8") or not current.endswith("\n"):
             continue
-        updated = restore_guards(prior, current)
+        updated = restore_assignments(prior, restore_guards(prior, current))
+        eligible[path] = prior
         if updated == current:
             continue
         sources[path] = updated
@@ -218,9 +330,6 @@ def repair(repo: Path, base: str, apply: bool) -> int:
                 tofile=f"b/{path}",
             )
         )
-    if not patches:
-        print("No supported repair candidates")
-        return 0
     rules = load_rules(root)
     original = detect(before, after, rules)
     repaired = detect(before, snapshot_sources(sources), rules)
@@ -231,9 +340,70 @@ def repair(repo: Path, base: str, apply: bool) -> int:
 
     if counts(repaired) - counts(original):
         raise ValueError("Repair refused: new structural findings")
+    block_count = 0
+    if verifier:
+        status = verify(root, initial, verifier, timeout)
+        if status != 1:
+            print("Verification refused: original must fail with exit code 1")
+            return 0
+        if patches and verify(root, sources, verifier, timeout) != 0:
+            print("Local repair not verified; considering block candidates")
+            sources = dict(initial)
+            patches = []
+            repaired = original
+        accepted = []
+    if auto:
+        for path, prior in eligible.items():
+            current = sources[path]
+            for name, updated in _block_candidates(prior, current):
+                trial = dict(sources)
+                trial[path] = updated
+                findings = detect(before, snapshot_sources(trial), rules)
+                if counts(findings) - counts(repaired):
+                    continue
+                if not counts(repaired) - counts(findings):
+                    continue
+                if verifier:
+                    accepted.append((path, name, updated))
+                block_count += 1
+                print(f"Manual review required: {path}::{name} (block transplant)")
+                print("".join(difflib.unified_diff(
+                    current.splitlines(True), updated.splitlines(True),
+                    fromfile=f"a/{path}", tofile=f"b/{path}",
+                )), end="")
+        if verifier and accepted:
+            # Combine only independent file candidates; ambiguous alternatives stay manual.
+            frequencies = Counter(path for path, _, _ in accepted)
+            trial = dict(sources)
+            for path, _, updated in accepted:
+                if frequencies[path] == 1:
+                    trial[path] = updated
+            findings = detect(before, snapshot_sources(trial), rules)
+            if (trial != sources and not counts(findings) - counts(original)
+                    and verify(root, trial, verifier, timeout) == 0):
+                sources = trial
+                patches = [line for path, current in sorted(initial.items())
+                           if sources[path] != current
+                           for line in difflib.unified_diff(
+                               current.splitlines(True), sources[path].splitlines(True),
+                               fromfile=f"a/{path}", tofile=f"b/{path}")]
+                print("Combined repair passed explicit regression check")
+        if block_count and not verifier:
+            print("Block candidates are alternatives against the local-repair result; not applied.")
+    if verifier and patches and verify(root, sources, verifier, timeout) != 0:
+        print("Repair refused: final regression check failed")
+        return 0
+    if not patches:
+        if not block_count:
+            print("No supported repair candidates")
+        return 0
     patch = "".join(patches)
+    if auto:
+        print("Local repair candidates:")
     print(patch, end="")
     if apply:
+        if snapshot_worktree(root) != after:
+            raise ValueError("Repair refused: worktree changed during verification")
         subprocess.run(
             ["git", "-C", str(root), "apply", "--check", "-"],
             input=patch.encode(),

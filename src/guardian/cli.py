@@ -9,6 +9,7 @@ from time import perf_counter
 from guardian.architecture import ForbiddenDependency, complexity_growth
 from guardian.behavior import compare as compare_behavior
 from guardian.behavior_integration import behavior_findings
+from guardian.block_repair import preview as block_preview
 from guardian.dashboard import print_dashboard
 from guardian.diff import compare_snapshots
 from guardian.engine import detect
@@ -17,6 +18,7 @@ from guardian.history import history
 from guardian.lint import lint_worktree
 from guardian.model import RepositorySnapshot
 from guardian.mutation import benchmark
+from guardian.pdg import report as pdg_report
 from guardian.policy import load_rules
 from guardian.repair import repair
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
@@ -111,8 +113,16 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     commands.add_parser("snapshot")
+    pdg = commands.add_parser("pdg")
+    pdg.add_argument("before", type=Path)
+    pdg.add_argument("after", type=Path)
+    pdg.add_argument("function")
+    pdg.add_argument("--repair-preview", action="store_true")
     repair_parser = commands.add_parser("repair")
     repair_parser.add_argument("--base", default="HEAD")
+    repair_parser.add_argument("--auto", action="store_true")
+    repair_parser.add_argument("--verify", help="Trusted regression command (no shell)")
+    repair_parser.add_argument("--timeout", type=int, default=60)
     mode = repair_parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--apply", action="store_true")
@@ -146,8 +156,15 @@ def main(argv: list[str] | None = None) -> int:
     started = perf_counter()
 
     try:
+        if args.command == "pdg":
+            if args.repair_preview:
+                block_preview(args.before, args.after, args.function)
+            else:
+                pdg_report(args.before, args.after, args.function)
+            return 0
         if args.command == "repair":
-            return repair(args.repo, args.base, args.apply)
+            return repair(args.repo, args.base, args.apply, auto=args.auto,
+                          verifier=args.verify, timeout=args.timeout)
         if args.command == "behavior":
             result = compare_behavior(
                 args.before.read_text(), args.after.read_text(), args.function
