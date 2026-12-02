@@ -18,6 +18,7 @@ from guardian.lint import lint_worktree
 from guardian.model import RepositorySnapshot
 from guardian.mutation import benchmark
 from guardian.policy import load_rules
+from guardian.repair import repair
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
 
 
@@ -110,6 +111,11 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     commands.add_parser("snapshot")
+    repair_parser = commands.add_parser("repair")
+    repair_parser.add_argument("--base", default="HEAD")
+    mode = repair_parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--apply", action="store_true")
     behavior = commands.add_parser("behavior")
     behavior.add_argument("before", type=Path)
     behavior.add_argument("after", type=Path)
@@ -140,6 +146,8 @@ def main(argv: list[str] | None = None) -> int:
     started = perf_counter()
 
     try:
+        if args.command == "repair":
+            return repair(args.repo, args.base, args.apply)
         if args.command == "behavior":
             result = compare_behavior(
                 args.before.read_text(), args.after.read_text(), args.function
