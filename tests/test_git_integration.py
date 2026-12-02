@@ -1,0 +1,127 @@
+import subprocess
+
+import pytest
+
+from guardian.cli import main
+from guardian.diff import ChangeKind, compare_snapshots
+from guardian.snapshot import snapshot_revision, snapshot_worktree
+
+
+def git(root, *args):
+    return subprocess.run(
+        ["git", "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+    ).stdout
+
+
+@pytest.fixture
+def repo(tmp_path):
+    git(tmp_path, "init")
+    git(tmp_path, "config", "user.name", "Guardian Test")
+    git(tmp_path, "config", "user.email", "test@example.com")
+
+    (tmp_path / "main.py").write_text("def run(): return 1\n")
+
+    git(tmp_path, "add", ".")
+    git(tmp_path, "commit", "-m", "Initial")
+
+    return tmp_path
+
+
+def test_revision_is_independent_of_worktree(repo):
+    before = snapshot_revision(repo)
+
+    (repo / "main.py").write_text("def run(): return 2\n")
+
+    assert snapshot_revision(repo) == before
+    assert snapshot_worktree(repo) != before
+
+
+def test_real_git_diff(repo):
+    (repo / "main.py").write_text("def run(): return 2\n")
+
+    result = compare_snapshots(
+        snapshot_revision(repo),
+        snapshot_worktree(repo),
+    )
+
+    assert len(result.changes) == 1
+    assert result.changes[0].kind == ChangeKind.MODIFIED
+
+
+def test_revision_encoding(repo):
+    (repo / "encoded.py").write_bytes(b"# coding: latin-1\nvalue = 'caf\xe9'\n")
+
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Encoded source")
+
+    snapshot = snapshot_revision(repo)
+
+    assert len(snapshot.files) == 2
+    assert not snapshot.issues
+
+
+def test_revision_symlink(repo):
+    (repo / "link.py").symlink_to("main.py")
+
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Symlink")
+
+    snapshot = snapshot_revision(repo)
+
+    assert len(snapshot.entities) == 1
+    assert len(snapshot.issues) == 1
+
+
+def test_compare_commits(repo):
+    (repo / "main.py").write_text("def run(): return 3\n")
+
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "Modify")
+
+    result = compare_snapshots(
+        snapshot_revision(repo, "HEAD~1"),
+        snapshot_revision(repo, "HEAD"),
+    )
+
+    assert result.changes[0].kind == ChangeKind.MODIFIED
+
+
+def test_invalid_revision(repo):
+    with pytest.raises(subprocess.CalledProcessError):
+        snapshot_revision(repo, "nonexistent")
+
+
+def test_cli_snapshot(repo, capsys):
+    assert main(["--repo", str(repo), "snapshot"]) == 0
+
+    output = capsys.readouterr().out
+
+    assert "Structural Snapshot" in output
+
+
+def test_cli_diff(repo, capsys):
+    (repo / "main.py").write_text("def run(): return 2\n")
+
+    assert main(["--repo", str(repo), "diff"]) == 0
+
+    output = capsys.readouterr().out
+
+    assert "MODIFIED" in output
+    assert "UNKNOWN" in output
+
+
+def test_cli_invalid_revision(repo, capsys):
+    result = main(
+        [
+            "--repo",
+            str(repo),
+            "diff",
+            "--base",
+            "nonexistent",
+        ]
+    )
+
+    assert result == 2
+    assert capsys.readouterr().err

@@ -1,5 +1,7 @@
 import ast
 import hashlib
+import io
+import tokenize
 
 from guardian.model import (
     Entity,
@@ -129,3 +131,19 @@ def parse_source(source: str, path: str) -> FileSnapshot:
         entities=tuple(collector.entities),
         imports=tuple(collector.imports),
     )
+
+
+def parse_source_bytes(
+    source: bytes,
+    path: str,
+) -> FileSnapshot:
+    try:
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(source).readline)
+        decoded = source.decode(encoding)
+    except (SyntaxError, UnicodeError, LookupError) as exc:
+        return FileSnapshot(
+            path=path,
+            issues=(ParseIssue(path, str(exc), None),),
+        )
+
+    return parse_source(decoded, path)

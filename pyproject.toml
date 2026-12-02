@@ -21,3 +21,6 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[project.scripts]
+guardian = "guardian.cli:main"

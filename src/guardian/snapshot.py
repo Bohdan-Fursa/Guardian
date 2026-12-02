@@ -8,7 +8,7 @@ from guardian.model import (
     ParseIssue,
     RepositorySnapshot,
 )
-from guardian.parser import parse_source
+from guardian.parser import parse_source, parse_source_bytes
 
 
 def snapshot_sources(
@@ -107,3 +107,93 @@ def snapshot_worktree(path: Path) -> RepositorySnapshot:
             )
 
     return RepositorySnapshot(files=tuple(files))
+
+
+def snapshot_revision(
+    path: Path,
+    revision: str = "HEAD",
+) -> RepositorySnapshot:
+    root = repository_root(path)
+
+    resolved = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            f"{revision}^{{commit}}",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "ls-tree",
+            "-r",
+            "-z",
+            resolved,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    files: list[FileSnapshot] = []
+
+    for entry in result.stdout.split(b"\0"):
+        if not entry:
+            continue
+
+        metadata, raw_path = entry.split(b"\t", 1)
+        mode, object_type, object_id = metadata.split()
+        relative = raw_path.decode("utf-8", errors="surrogateescape")
+
+        if not relative.endswith(".py"):
+            continue
+
+        if object_type != b"blob" or mode == b"120000":
+            files.append(
+                FileSnapshot(
+                    path=relative,
+                    issues=(
+                        ParseIssue(
+                            relative,
+                            "Unsupported Git object",
+                            None,
+                        ),
+                    ),
+                )
+            )
+            continue
+
+        try:
+            raw = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(root),
+                    "cat-file",
+                    "blob",
+                    object_id.decode("ascii"),
+                ],
+                check=True,
+                capture_output=True,
+            ).stdout
+
+            files.append(parse_source_bytes(raw, relative))
+
+        except subprocess.CalledProcessError as exc:
+            files.append(
+                FileSnapshot(
+                    path=relative,
+                    issues=(ParseIssue(relative, str(exc), None),),
+                )
+            )
+
+    return RepositorySnapshot(files=tuple(sorted(files, key=lambda file: file.path)))
