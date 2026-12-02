@@ -1,7 +1,13 @@
 from dataclasses import dataclass
 from enum import Enum
 
-from guardian.calls import InvalidCall
+
+@dataclass(frozen=True, order=True)
+class InvalidCall:
+    name: str
+    positional: int
+    keywords: tuple[str, ...]
+    line: int
 
 
 class EntityKind(str, Enum):

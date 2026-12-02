@@ -98,12 +98,15 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     commands.add_parser("snapshot")
-    commands.add_parser("audit")
+    audit_parser = commands.add_parser("audit")
+    audit_parser.add_argument("--strict", action="store_true")
 
     for command in ("diff", "check"):
         comparison = commands.add_parser(command)
         comparison.add_argument("--base", default="HEAD")
         comparison.add_argument("--target")
+        if command == "check":
+            comparison.add_argument("--strict", action="store_true")
 
     args = parser.parse_args(argv)
 
@@ -178,6 +181,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Verdict: {verdict} — structural checks and current-worktree Ruff")
             if incomplete:
                 print("Coverage: incomplete")
+            if args.strict:
+                if incomplete:
+                    return 2
+                if verdict == "RISK":
+                    return 1
             return 0
 
         print_diff(before, after)

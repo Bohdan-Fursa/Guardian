@@ -3,15 +3,8 @@
 import ast
 import inspect
 from collections import Counter
-from dataclasses import dataclass
 
-
-@dataclass(frozen=True, order=True)
-class InvalidCall:
-    name: str
-    positional: int
-    keywords: tuple[str, ...]
-    line: int
+from guardian.model import InvalidCall
 
 
 def invalid_calls(tree: ast.Module) -> tuple[InvalidCall, ...]:

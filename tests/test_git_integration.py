@@ -158,3 +158,18 @@ def test_audit_lint_diagnostic(repo, capsys, monkeypatch):
     )
     assert main(["--repo", str(repo), "audit"]) == 0
     assert "Verdict: RISK" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("diagnostics", "unavailable", "expected"),
+    [
+        ([], None, 0),
+        (["main.py:1: F821 name"], None, 1),
+        ([], "missing", 2),
+        (["main.py:1: F821 name"], "missing", 2),
+    ],
+)
+@pytest.mark.parametrize("command", ["check", "audit"])
+def test_strict_exit(repo, monkeypatch, diagnostics, unavailable, expected, command):
+    monkeypatch.setattr("guardian.cli.lint_worktree", lambda *args: (diagnostics, unavailable))
+    assert main(["--repo", str(repo), command, "--strict"]) == expected
