@@ -1,0 +1,3 @@
+[[forbid]]
+source = "src/guardian/model.py"
+target = "src/guardian/*.py"

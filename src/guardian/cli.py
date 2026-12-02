@@ -1,16 +1,20 @@
 import argparse
+import json
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 
-from guardian.checks import check_duplicates
+from guardian.architecture import ForbiddenDependency, complexity_growth
 from guardian.diff import compare_snapshots
-from guardian.graph import dependency_edges, new_cycle_edges
+from guardian.engine import detect
+from guardian.graph import dependency_edges
+from guardian.history import history
 from guardian.lint import lint_worktree
 from guardian.model import RepositorySnapshot
+from guardian.mutation import benchmark
+from guardian.policy import load_rules
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
-from guardian.symbols import removed_symbol_references
 
 
 def print_snapshot(snapshot: RepositorySnapshot) -> None:
@@ -70,6 +74,10 @@ def print_diff(
     for edge in sorted(old_edges - new_edges):
         print(f"  - {edge.source} -> {edge.target}")
 
+    print("\nComplexity growth (informational):")
+    for old, new in complexity_growth(before, after):
+        print(f"  {new.path}::{new.qualified_name}: {old.complexity} -> {new.complexity}")
+
     print("\nSummary:")
 
     counts = Counter(change.kind.value for change in result.changes)
@@ -98,8 +106,14 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     commands.add_parser("snapshot")
+    bench = commands.add_parser("benchmark")
+    bench.add_argument("--count", type=int, default=0)
+    bench.add_argument("--seed", type=int, default=0)
+    historical = commands.add_parser("history")
+    historical.add_argument("--limit", type=int, default=30)
     audit_parser = commands.add_parser("audit")
     audit_parser.add_argument("--strict", action="store_true")
+    audit_parser.add_argument("--forbid", nargs=2, action="append", default=[])
 
     for command in ("diff", "check"):
         comparison = commands.add_parser(command)
@@ -107,10 +121,21 @@ def main(argv: list[str] | None = None) -> int:
         comparison.add_argument("--target")
         if command == "check":
             comparison.add_argument("--strict", action="store_true")
+            comparison.add_argument("--forbid", nargs=2, action="append", default=[])
 
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "benchmark":
+            if args.count < 0:
+                parser.error("--count must be nonnegative")
+            print(json.dumps(benchmark(args.count, args.seed), indent=2))
+            return 0
+        if args.command == "history":
+            if args.limit < 1:
+                parser.error("--limit must be positive")
+            print(json.dumps(history(args.repo, args.limit), indent=2))
+            return 0
         if args.command == "snapshot":
             print_snapshot(snapshot_worktree(args.repo))
             return 0
@@ -122,44 +147,12 @@ def main(argv: list[str] | None = None) -> int:
         after = snapshot_revision(args.repo, target) if target else snapshot_worktree(args.repo)
 
         if args.command in ("check", "audit"):
-            findings = check_duplicates(before, after)
-            for group in findings:
-                print(
-                    "RISK — exact structural duplication"
-                    if audit
-                    else "RISK — increased exact structural duplication"
-                )
-                for entity in group:
-                    print(f"  {entity.path}:{entity.line}::{entity.qualified_name}")
-            for issue in (*before.issues, *after.issues):
-                print(f"UNKNOWN {issue.path}:{issue.line}: {issue.message}")
-            cycles = new_cycle_edges(dependency_edges(before), dependency_edges(after))
-            for cycle in cycles:
-                print("RISK — new edge participates in import cycle: " + " -> ".join(cycle))
-            removed = removed_symbol_references(before, after)
-            for ref in removed:
-                print(
-                    f"RISK — previously resolved imported symbol missing: "
-                    f"{ref.source}::{ref.scope or '<module>'} -> {ref.module}.{ref.name}"
-                )
-            old_calls = Counter(
-                (file.path, call.name, call.positional, call.keywords)
-                for file in before.files
-                for call in file.invalid_calls
+            rules = load_rules(repository_root(args.repo)) + tuple(
+                ForbiddenDependency(*pair) for pair in args.forbid
             )
-            call_risks = []
-            for file in after.files:
-                if any(issue.path == file.path for issue in before.issues):
-                    continue
-                for call in file.invalid_calls:
-                    key = (file.path, call.name, call.positional, call.keywords)
-                    if old_calls[key]:
-                        old_calls[key] -= 1
-                    else:
-                        call_risks.append(call)
-                        print(
-                            f"RISK — incompatible direct call: {file.path}:{call.line}::{call.name}"
-                        )
+            findings = detect(before, after, rules, audit=audit)
+            for finding in findings:
+                print(f"{finding.severity} — {finding.message}")
             # Ruff checks the whole current worktree, not a historical revision.
             diagnostics, unavailable = (
                 ([], "Ruff revision analysis not supported")
@@ -172,8 +165,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"UNKNOWN — {unavailable}")
             incomplete = bool(before.issues or after.issues or unavailable)
             verdict = (
-                "RISK"
-                if findings or cycles or diagnostics or removed or call_risks
+                "BLOCK"
+                if any(f.severity == "BLOCK" for f in findings)
+                else "RISK"
+                if diagnostics or any(f.severity == "RISK" for f in findings)
                 else "UNKNOWN"
                 if incomplete
                 else "PASS"
@@ -184,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.strict:
                 if incomplete:
                     return 2
-                if verdict == "RISK":
+                if verdict in ("RISK", "BLOCK"):
                     return 1
             return 0
 
@@ -203,7 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"Guardian: {exc}", file=sys.stderr)
         return 2
 

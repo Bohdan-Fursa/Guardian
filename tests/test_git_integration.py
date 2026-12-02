@@ -173,3 +173,11 @@ def test_audit_lint_diagnostic(repo, capsys, monkeypatch):
 def test_strict_exit(repo, monkeypatch, diagnostics, unavailable, expected, command):
     monkeypatch.setattr("guardian.cli.lint_worktree", lambda *args: (diagnostics, unavailable))
     assert main(["--repo", str(repo), command, "--strict"]) == expected
+
+
+def test_forbidden_dependency_blocks(repo, capsys, monkeypatch):
+    monkeypatch.setattr("guardian.cli.lint_worktree", lambda *args: ([], None))
+    (repo / "main.py").write_text("import helper\n")
+    (repo / "helper.py").write_text("value = 1\n")
+    assert main(["--repo", str(repo), "check", "--strict", "--forbid", "main.py", "helper.py"]) == 1
+    assert "Verdict: BLOCK" in capsys.readouterr().out

@@ -28,6 +28,33 @@ def clone_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
     return structural_hash(normalized)
 
 
+class _Complexity(ast.NodeVisitor):
+    def __init__(self) -> None:
+        self.score = 1
+
+    def generic_visit(self, node: ast.AST) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            return
+        if isinstance(
+            node, (ast.If, ast.IfExp, ast.For, ast.AsyncFor, ast.While, ast.ExceptHandler)
+        ):
+            self.score += 1
+        elif isinstance(node, ast.BoolOp):
+            self.score += len(node.values) - 1
+        elif isinstance(node, ast.comprehension):
+            self.score += 1 + len(node.ifs)
+        elif isinstance(node, ast.Match):
+            self.score += len(node.cases)
+        super().generic_visit(node)
+
+
+def function_complexity(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
+    visitor = _Complexity()
+    for statement in node.body:
+        visitor.visit(statement)
+    return visitor.score
+
+
 class _Collector(ast.NodeVisitor):
     def __init__(self, path: str) -> None:
         self.path = path
@@ -81,6 +108,7 @@ class _Collector(ast.NodeVisitor):
                 structural_hash=structural_hash(node),
                 is_async=isinstance(node, ast.AsyncFunctionDef),
                 clone_hash=clone_hash(node),
+                complexity=function_complexity(node),
             )
         )
         self.scope.append((node.name, kind))
@@ -143,6 +171,7 @@ def parse_source(source: str, path: str) -> FileSnapshot:
         entities=tuple(collector.entities),
         imports=tuple(collector.imports),
         invalid_calls=invalid_calls(tree),
+        ast_nodes=sum(1 for _ in ast.walk(tree)),
     )
 
 

@@ -1,0 +1,101 @@
+"""Shared structural detection for CLI and experiments."""
+
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from guardian.architecture import ForbiddenDependency, forbidden_edges
+from guardian.checks import check_duplicates
+from guardian.graph import dependency_edges, new_cycle_edges
+from guardian.model import RepositorySnapshot
+from guardian.symbols import removed_symbol_references
+
+
+@dataclass(frozen=True)
+class Finding:
+    code: str
+    severity: str
+    message: str
+
+
+def _test_counts(snapshot: RepositorySnapshot, excluded: set[str]) -> Counter:
+    return Counter(
+        (e.path, e.qualified_name)
+        for e in snapshot.entities
+        if e.path not in excluded
+        and e.kind.value in ("function", "method")
+        and e.qualified_name.split(".")[-1].startswith("test_")
+        and (
+            PurePosixPath(e.path).name.startswith("test_")
+            or PurePosixPath(e.path).name.endswith("_test.py")
+        )
+    )
+
+
+def detect(
+    before: RepositorySnapshot,
+    after: RepositorySnapshot,
+    rules: tuple[ForbiddenDependency, ...] = (),
+    *,
+    audit: bool = False,
+) -> tuple[Finding, ...]:
+    result = []
+    edges = dependency_edges(after)
+    for edge in forbidden_edges(edges, rules):
+        result.append(
+            Finding(
+                "forbidden_dependency",
+                "BLOCK",
+                f"forbidden dependency: {edge.source} -> {edge.target}",
+            )
+        )
+    for group in check_duplicates(before, after):
+        label = (
+            "exact structural duplication" if audit else "increased exact structural duplication"
+        )
+        details = "\n".join(f"  {e.path}:{e.line}::{e.qualified_name}" for e in group)
+        result.append(Finding("clone", "RISK", f"{label}\n{details}"))
+    for issue in (*before.issues, *after.issues):
+        result.append(
+            Finding("parse_issue", "UNKNOWN", f"{issue.path}:{issue.line}: {issue.message}")
+        )
+    for cycle in new_cycle_edges(dependency_edges(before), edges):
+        result.append(
+            Finding("cycle", "RISK", "new edge participates in import cycle: " + " -> ".join(cycle))
+        )
+    for ref in removed_symbol_references(before, after):
+        result.append(
+            Finding(
+                "removed_symbol",
+                "RISK",
+                f"previously resolved imported symbol missing: {ref.source}::{ref.scope or '<module>'} -> {ref.module}.{ref.name}",
+            )
+        )
+    old_calls = Counter(
+        (file.path, call.name, call.positional, call.keywords)
+        for file in before.files
+        for call in file.invalid_calls
+    )
+    for file in after.files:
+        if any(issue.path == file.path for issue in before.issues):
+            continue
+        for call in file.invalid_calls:
+            key = (file.path, call.name, call.positional, call.keywords)
+            if old_calls[key]:
+                old_calls[key] -= 1
+            else:
+                result.append(
+                    Finding(
+                        "invalid_call",
+                        "RISK",
+                        f"incompatible direct call: {file.path}:{call.line}::{call.name}",
+                    )
+                )
+    excluded = {issue.path for issue in (*before.issues, *after.issues)}
+    for (path, name), count in sorted(
+        (_test_counts(before, excluded) - _test_counts(after, excluded)).items()
+    ):
+        result.append(
+            Finding("removed_test", "RISK", f"test definition missing: {path}::{name} ({count})")
+        )
+    return tuple(result)

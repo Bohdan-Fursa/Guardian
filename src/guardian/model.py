@@ -28,6 +28,7 @@ class Entity:
     bases: tuple[str, ...] = ()
     is_async: bool = False
     clone_hash: str | None = None
+    complexity: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +55,7 @@ class FileSnapshot:
     imports: tuple[Import, ...] = ()
     issues: tuple[ParseIssue, ...] = ()
     invalid_calls: tuple[InvalidCall, ...] = ()
+    ast_nodes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
