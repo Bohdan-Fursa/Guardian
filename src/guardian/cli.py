@@ -10,6 +10,7 @@ from guardian.graph import dependency_edges, new_cycle_edges
 from guardian.lint import lint_worktree
 from guardian.model import RepositorySnapshot
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
+from guardian.symbols import removed_symbol_references
 
 
 def print_snapshot(snapshot: RepositorySnapshot) -> None:
@@ -132,6 +133,12 @@ def main(argv: list[str] | None = None) -> int:
             cycles = new_cycle_edges(dependency_edges(before), dependency_edges(after))
             for cycle in cycles:
                 print("RISK — new edge participates in import cycle: " + " -> ".join(cycle))
+            removed = removed_symbol_references(before, after)
+            for ref in removed:
+                print(
+                    f"RISK — previously resolved imported symbol missing: "
+                    f"{ref.source}::{ref.scope or '<module>'} -> {ref.module}.{ref.name}"
+                )
             # Ruff checks the whole current worktree, not a historical revision.
             diagnostics, unavailable = (
                 ([], "Ruff revision analysis not supported")
@@ -144,7 +151,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"UNKNOWN — {unavailable}")
             incomplete = bool(before.issues or after.issues or unavailable)
             verdict = (
-                "RISK" if findings or cycles or diagnostics else "UNKNOWN" if incomplete else "PASS"
+                "RISK"
+                if findings or cycles or diagnostics or removed
+                else "UNKNOWN"
+                if incomplete
+                else "PASS"
             )
             print(f"Verdict: {verdict} — structural checks and current-worktree Ruff")
             if incomplete:
