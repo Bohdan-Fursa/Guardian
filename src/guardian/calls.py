@@ -37,9 +37,12 @@ def invalid_calls(tree: ast.Module) -> tuple[InvalidCall, ...]:
     signatures = {}
     findings = []
     for stmt in tree.body:
-        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if bindings[stmt.name] == 1 and not stmt.decorator_list:
-                signatures[stmt.name] = signature(stmt.args)
+        if (
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and bindings[stmt.name] == 1
+            and not stmt.decorator_list
+        ):
+            signatures[stmt.name] = signature(stmt.args)
         if not isinstance(stmt, ast.Expr) or not isinstance(stmt.value, ast.Call):
             continue
         call = stmt.value
