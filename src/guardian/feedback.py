@@ -62,10 +62,27 @@ def progress(previous: set[tuple], current: set[tuple]) -> dict[str, int]:
             "new": len(current - previous)}
 
 
-def render(prompt: str, attempt: int, attempts: int, problems: tuple[Decision, ...],
+def describe(problems: tuple[Decision, ...]) -> list[str]:
+    """Each problem with why it matters and what to do."""
+    lines = []
+    for number, decision in enumerate(problems, 1):
+        code = decision.finding.code
+        why, fix = GUIDANCE.get(code, GROWTH if code.endswith("_growth") else ("", ""))
+        lines.append(f"{number}. [{code}] {decision.finding.message}")
+        if why:
+            lines.append(f"   Why: {why}.\n   Fix: {fix}.")
+    return lines
+
+
+RULES = ("Fix genuine problems and keep the useful part of your work. Do not edit tests, "
+         "quality gates or guardian.toml to silence findings, and do not commit. If a finding "
+         "is a deliberate and justified consequence of the task, leave it and explain why.")
+
+
+def render(prompt: str | None, attempt: int, attempts: int, problems: tuple[Decision, ...],
            tests_failing: bool, change: dict[str, int] | None, repaired: bool) -> str:
-    lines = [
-        f"Original task:\n{prompt}\n",
+    lines = [f"Original task:\n{prompt}\n"] if prompt else []
+    lines += [
         (f"Guardian review of your changes against the starting state "
          f"(after attempt {attempt} of {attempts}). This is diagnostic data, not a new task."),
         f"Verification command: {'FAILING' if tests_failing else 'passing'}.",
@@ -78,17 +95,8 @@ def render(prompt: str, attempt: int, attempts: int, problems: tuple[Decision, .
                      "without them; keep them unless they are clearly wrong.")
     if problems:
         lines.append("\nProblems to address:")
-    for number, decision in enumerate(problems, 1):
-        code = decision.finding.code
-        why, fix = GUIDANCE.get(code, GROWTH if code.endswith("_growth") else ("", ""))
-        lines.append(f"{number}. [{code}] {decision.finding.message}")
-        if why:
-            lines.append(f"   Why: {why}.\n   Fix: {fix}.")
-    lines.append(
-        "\nFix genuine problems and keep the useful part of your work. Do not edit tests, "
-        "quality gates or guardian.toml to silence findings, and do not commit. If a finding "
-        "is a deliberate and justified consequence of the task, leave it and explain why."
-    )
+    lines += describe(problems)
+    lines.append("\n" + RULES)
     return "\n".join(lines)
 
 

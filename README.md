@@ -242,6 +242,59 @@ guardian run codex   # or: claude \
     "Implement the requested feature"
 ```
 
+### Claude Code integration
+
+Guardian runs inside Claude Code through hooks written to the project's
+`.claude/settings.local.json` (never to `~/.claude`):
+
+- **SessionStart** fixes the starting state, including your uncommitted work, and runs the
+  verification command once so that failures that already exist are not blamed on Claude.
+- **PostToolUse** (Edit, Write, MultiEdit, NotebookEdit) reports problems in the file just
+  edited, once each, while Claude is still working.
+- **Stop** reviews the whole change of the session; problems keep Claude working, for at most
+  `--retries` correction rounds per prompt and only while it makes progress.
+- **UserPromptSubmit** gives each prompt its own correction budget.
+
+The analysis, policy and feedback are the same as for `guardian check` and `guardian run`.
+`--no-repair` stops Guardian from restoring removed safeguards itself; it then only reports.
+
+---
+
+## Using Guardian on your project
+
+Install Guardian once, in its own environment, so your project's dependencies stay untouched:
+
+```bash
+git clone https://github.com/Bohdan-Fursa/Guardian.git ~/tools/guardian
+python3 -m venv ~/tools/guardian/.venv
+~/tools/guardian/.venv/bin/pip install -e "$HOME/tools/guardian[dev]"   # dev adds Ruff
+```
+
+In the project (a Git repository; use its own interpreter for the verification command):
+
+```bash
+cd /path/to/your/project
+~/tools/guardian/.venv/bin/guardian check                     # what Guardian sees right now
+~/tools/guardian/.venv/bin/guardian hooks install \
+    --verify "/path/to/your/project/.venv/bin/python -m pytest -q" \
+    --timeout 300 --retries 3                                 # add --no-repair to only report
+claude                                                        # work as usual
+```
+
+After the session:
+
+```bash
+~/tools/guardian/.venv/bin/guardian check --base <commit before the session>
+~/tools/guardian/.venv/bin/guardian hooks uninstall           # removes only Guardian's hooks
+```
+
+Without Claude Code hooks, an agent can be supervised end to end with `guardian run`
+(requires a clean worktree):
+
+```bash
+~/tools/guardian/.venv/bin/guardian run claude --verify "python -m pytest -q" "<task>"
+```
+
 ---
 
 ## Safety Principles

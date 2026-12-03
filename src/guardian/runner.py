@@ -3,7 +3,7 @@ agent explained feedback and a bounded number of chances to correct itself.
 
 Guardian never discards work: the worktree must start clean, and the agent's changes are always
 left in place for review. The only edit Guardian makes itself is a repair that restores removed
-safeguards and is proven by the verification command.
+safeguards and is proven by the verification command; it can be switched off.
 """
 
 import json
@@ -84,7 +84,8 @@ class _Session:
         self.lock.unlink(missing_ok=True)
 
 
-def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex', agent_timeout=1800):
+def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex', agent_timeout=1800,
+        repairs=True):
     if agent not in AGENTS:
         raise ValueError(f'Unknown agent: {agent}')
     root = repository_root(repo)
@@ -97,17 +98,40 @@ def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex', agent_time
                               'started': time.strftime('%Y-%m-%dT%H:%M:%S'), 'attempts': []})
     try:
         return _supervise(root, base, session, prompt, verifier, timeout, retries, agent,
-                          agent_timeout)
+                          agent_timeout, repairs)
     finally:
         session.close()
 
 
-def _supervise(root, base, session, prompt, verifier, timeout, retries, agent, agent_timeout):
+def baseline_problems(root, base):
+    """Problems present before the agent starts (only whole-worktree lint can have any): they
+    are not the agent's to fix."""
+    return {identity(d.finding) for d in failing(evaluate(root, base, agent=True)[3], set())}
+
+
+def review(root, base, known, verifier, timeout, *, repairs=True):
+    """One judgement of the agent's work so far: (verification status, whether Guardian repaired
+    something, problems the agent must address). Without a verifier the status is 0."""
+    status = verify(root, {}, verifier, timeout) if verifier else 0
+    repaired = False
+    if status == 1 and repairs:
+        _banner('YOU SHALL NOT PASS!', '1;31')
+        before_repair = _state(root)
+        repair(root, base, True, auto=True, verifier=verifier, timeout=timeout)
+        repaired = _state(root) != before_repair
+        status = verify(root, {}, verifier, timeout)
+        if repaired and status == 0:
+            _banner('REGRESSION NEUTRALIZED', '1;32')
+    if status not in (0, 1):
+        return status, repaired, ()
+    return status, repaired, failing(evaluate(root, base, agent=True)[3], known)
+
+
+def _supervise(root, base, session, prompt, verifier, timeout, retries, agent, agent_timeout,
+               repairs):
     if verify(root, {}, verifier, timeout) != 0:
         raise ValueError('Baseline verification failed; agent was not started')
-    # Problems present before the agent starts (only whole-worktree lint can have any) are not
-    # the agent's to fix.
-    known = {identity(d.finding) for d in failing(evaluate(root, base, agent=True)[3], set())}
+    known = baseline_problems(root, base)
     session.save()
     task = prompt + '\n\nDo not commit. Do not change tests, quality gates or guardian.toml ' \
         'unless the task asks for it.'
@@ -121,20 +145,11 @@ def _supervise(root, base, session, prompt, verifier, timeout, retries, agent, a
             reason = 'timed out' if code is None else f'failed (exit {code})'
             outcome = (2, f'{agent} {reason}; changes retained for inspection')
             break
-        status = verify(root, {}, verifier, timeout)
-        repaired = False
-        if status == 1:
-            _banner('YOU SHALL NOT PASS!', '1;31')
-            before_repair = _state(root)
-            repair(root, base, True, auto=True, verifier=verifier, timeout=timeout)
-            repaired = _state(root) != before_repair
-            status = verify(root, {}, verifier, timeout)
-            if repaired and status == 0:
-                _banner('REGRESSION NEUTRALIZED', '1;32')
+        status, repaired, problems = review(root, base, known, verifier, timeout,
+                                            repairs=repairs)
         if status not in (0, 1):
             outcome = (2, 'Verification inconclusive; changes retained for review')
             break
-        problems = failing(evaluate(root, base, agent=True)[3], known)
         current = {identity(d.finding) for d in problems}
         change = progress(previous, current) if previous is not None else None
         new_state = _state(root)

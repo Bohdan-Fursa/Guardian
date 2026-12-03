@@ -17,6 +17,7 @@ from guardian.engine import analyze
 from guardian.evaluation import evaluate
 from guardian.graph import dependency_edges
 from guardian.history import history
+from guardian.hooks import EVENTS, hook, install, uninstall
 from guardian.lint import lint_worktree
 from guardian.model import RepositorySnapshot
 from guardian.pdg import report as pdg_report
@@ -122,7 +123,21 @@ def main(argv: list[str] | None = None) -> int:
     runner.add_argument("--retries", type=int, choices=range(4), default=3)
     runner.add_argument("--agent-timeout", type=int, default=1800,
                         help="Seconds one agent attempt may take")
+    runner.add_argument("--no-repair", action="store_true",
+                        help="Never edit the agent's work; only report and give feedback")
     runner.add_argument("prompt")
+    for name in ("hook", "hooks"):
+        adapter = commands.add_parser(
+            name, help="Claude Code hook entry point" if name == "hook"
+            else "Install or remove Guardian's Claude Code hooks in this project")
+        adapter.add_argument("action", choices=(sorted(EVENTS.values()) if name == "hook"
+                                                else ("install", "uninstall")))
+        adapter.add_argument("--verify", help="Verification command run when Claude stops")
+        adapter.add_argument("--timeout", type=int, default=60)
+        adapter.add_argument("--retries", type=int, choices=range(4), default=3,
+                             help="Correction rounds per prompt")
+        adapter.add_argument("--no-repair", action="store_true",
+                             help="Never edit the agent's work; only report and give feedback")
     pdg = commands.add_parser("pdg")
     pdg.add_argument("before", type=Path)
     pdg.add_argument("after", type=Path)
@@ -169,7 +184,20 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "run":
             return run(args.repo, args.prompt, args.verify, args.timeout, retries=args.retries,
-                       agent=args.agent, agent_timeout=args.agent_timeout)
+                       agent=args.agent, agent_timeout=args.agent_timeout,
+                       repairs=not args.no_repair)
+        if args.command == "hook":
+            return hook(args.action, verifier=args.verify, timeout=args.timeout,
+                        retries=args.retries, repairs=not args.no_repair)
+        if args.command == "hooks":
+            root = repository_root(args.repo)
+            if args.action == "uninstall":
+                print(f"Guardian hooks removed from {uninstall(root)}")
+                return 0
+            path = install(root, verifier=args.verify, timeout=args.timeout,
+                           retries=args.retries, repairs=not args.no_repair)
+            print(f"Guardian hooks installed in {path} (this project only)")
+            return 0
         if args.command == "pdg":
             if args.repair_preview:
                 block_preview(args.before, args.after, args.function)
