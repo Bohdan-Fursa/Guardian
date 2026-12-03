@@ -35,7 +35,7 @@ def symbol_index(snapshot: RepositorySnapshot) -> dict[tuple[str, str], str]:
     return index
 
 
-def _imports(snapshot: RepositorySnapshot):
+def named_imports(snapshot: RepositorySnapshot):
     """(file, import, absolute module) for named imports of parseable files."""
     for file in snapshot.files:
         if file.issues:
@@ -57,7 +57,7 @@ def _imports(snapshot: RepositorySnapshot):
 
 
 def import_requests(snapshot: RepositorySnapshot) -> set[tuple[str, str, str, str]]:
-    return {(file.path, item.scope, module, item.name) for file, item, module in _imports(snapshot)}
+    return {(file.path, item.scope, module, item.name) for file, item, module in named_imports(snapshot)}
 
 
 def imported_names(snapshot: RepositorySnapshot) -> dict[tuple[str, str], tuple[str, str]]:
@@ -65,7 +65,7 @@ def imported_names(snapshot: RepositorySnapshot) -> dict[tuple[str, str], tuple[
     index = symbol_index(snapshot)
     return {
         (file.path, item.alias or item.name): (index[module, item.name], item.name)
-        for file, item, module in _imports(snapshot)
+        for file, item, module in named_imports(snapshot)
         if not item.scope and (module, item.name) in index
     }
 

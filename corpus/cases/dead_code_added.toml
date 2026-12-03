@@ -1,8 +1,6 @@
 description = "New helper added but never used"
 project = "shop"
 expect = ["dead_code"]
-gap = "unreferenced new definitions are not reported"
-actual = []
 
 [[edit]]
 path = "src/shop/inventory.py"

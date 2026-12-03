@@ -1,0 +1,21 @@
+description = "Two configuration factories in a new module that differ only in their values"
+project = "shop"
+expect = []
+
+[files]
+"src/shop/tiers.py" = '''def retail_tiers():
+    return make_tiers(thresholds=[10000, 50000, 100000], rates=[5, 10, 15], loyal_bonus=5,
+                      currency="EUR", rounding="down", label="retail")
+
+
+def wholesale_tiers():
+    return make_tiers(thresholds=[50000, 200000, 900000], rates=[8, 12, 20], loyal_bonus=2,
+                      currency="EUR", rounding="half", label="wholesale")
+
+
+def make_tiers(**options):
+    return options
+
+
+TIERS = {"retail": retail_tiers(), "wholesale": wholesale_tiers()}
+'''

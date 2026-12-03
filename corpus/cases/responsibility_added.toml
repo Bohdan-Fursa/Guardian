@@ -1,8 +1,6 @@
 description = "Unrelated customer notification logic added to the pricing module"
 project = "shop"
-expect = ["responsibility_added"]
-gap = "module cohesion is not measured"
-actual = []
+expect = ["responsibility_added", "dead_code"]  # nothing sends receipts yet either
 
 [[edit]]
 path = "src/shop/pricing.py"

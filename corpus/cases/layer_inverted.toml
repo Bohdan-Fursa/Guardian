@@ -1,8 +1,6 @@
 description = "Leaf data model starts depending on an infrastructure module (no explicit rule)"
 project = "shop"
 expect = ["layer_violation"]
-gap = "architecture is not inferred from the baseline dependency structure"
-actual = []
 
 [[edit]]
 path = "src/shop/models.py"

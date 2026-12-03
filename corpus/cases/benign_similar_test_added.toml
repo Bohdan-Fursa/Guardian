@@ -1,0 +1,23 @@
+description = "New test written in the same arrange-act-assert shape as an existing one"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "tests/test_pricing.py"
+old = '''def test_order_total_applies_bulk_discount():
+    items = [Item("a", 1000, 10)]
+    assert order_total(items) == 9000
+'''
+new = '''def test_order_total_applies_bulk_discount():
+    items = [Item("a", 1000, 6), Item("b", 1000, 4)]
+    total = order_total(items)
+    assert total == 9000
+    assert total < sum(item.price * item.quantity for item in items)
+
+
+def test_order_total_applies_loyal_bulk_discount():
+    items = [Item("a", 1000, 6), Item("b", 1000, 4)]
+    total = order_total(items, loyal=True)
+    assert total == 8500
+    assert total < sum(item.price * item.quantity for item in items)
+'''

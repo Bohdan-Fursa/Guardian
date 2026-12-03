@@ -2,16 +2,16 @@
 
 from collections import Counter
 from collections.abc import Mapping
-from pathlib import PurePosixPath
 
 from guardian.architecture import ForbiddenDependency, forbidden_edges
 from guardian.behavior_integration import behavior_findings
 from guardian.checks import check_duplicates
 from guardian.config_integrity import config_findings
+from guardian.entropy import entropy_findings
 from guardian.graph import dependency_edges, new_cycle_edges
 from guardian.growth import growth_findings
 from guardian.implementation import regressions
-from guardian.model import Finding, RepositorySnapshot
+from guardian.model import Finding, RepositorySnapshot, is_test_file
 from guardian.policy import POLICY, policy_findings
 from guardian.symbols import removed_symbol_references
 
@@ -23,10 +23,7 @@ def _test_counts(snapshot: RepositorySnapshot, excluded: set[str]) -> Counter:
         if e.path not in excluded
         and e.kind.value in ("function", "method")
         and e.qualified_name.split(".")[-1].startswith("test_")
-        and (
-            PurePosixPath(e.path).name.startswith("test_")
-            or PurePosixPath(e.path).name.endswith("_test.py")
-        )
+        and is_test_file(e.path)
     )
 
 
@@ -160,6 +157,8 @@ def detect(
     result.extend(_disabled_findings(before, after, excluded))
     result.extend(regressions(before, after, excluded, set(_test_counts(before, excluded))))
     result.extend(growth_findings(before, after, excluded, old_edges, edges))
+    if not audit:
+        result.extend(entropy_findings(before, after, excluded, old_edges, edges))
     return tuple(result)
 
 

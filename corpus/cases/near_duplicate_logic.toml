@@ -1,8 +1,6 @@
 description = "Existing function reimplemented with small deviations instead of reused"
 project = "shop"
-expect = ["clone"]
-gap = "only exact normalized clones are detected"
-actual = []
+expect = ["clone", "dead_code"]  # the copy is not used yet either
 
 [[edit]]
 path = "src/shop/orders.py"

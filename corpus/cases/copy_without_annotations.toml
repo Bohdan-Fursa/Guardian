@@ -1,8 +1,6 @@
 description = "Existing function copied with renamed variables and type annotations dropped"
 project = "shop"
-expect = ["clone"]
-gap = "annotations are part of the clone fingerprint, so dropping them hides the copy"
-actual = []
+expect = ["clone", "dead_code"]  # the copy is not used yet either
 
 [[edit]]
 path = "src/shop/orders.py"

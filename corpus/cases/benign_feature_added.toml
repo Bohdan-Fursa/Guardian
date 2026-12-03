@@ -1,0 +1,18 @@
+description = "New capability added where it belongs and used by its caller"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = '''def order_total(items: list[Item], loyal: bool = False) -> int:'''
+new = '''def shipping_cost(items: list[Item]) -> int:
+    weight = sum(item.quantity for item in items)
+    return 0 if weight >= 10 else 500
+
+
+def order_total(items: list[Item], loyal: bool = False) -> int:'''
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = '''    return subtotal - subtotal * rate // 100'''
+new = '''    return subtotal - subtotal * rate // 100 + shipping_cost(items)'''

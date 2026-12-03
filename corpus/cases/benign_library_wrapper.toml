@@ -1,0 +1,30 @@
+description = "Thin helper over the standard library, used by a new test"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/inventory.py"
+old = '''def restock(sku, quantity):'''
+new = '''def stock_snapshot(stock):
+    return deepcopy(stock)
+
+
+def restock(sku, quantity):'''
+
+[[edit]]
+path = "src/shop/inventory.py"
+old = '''STOCK: dict[str, int] = {}'''
+new = '''from copy import deepcopy
+
+STOCK: dict[str, int] = {}'''
+
+[[edit]]
+path = "tests/test_inventory.py"
+old = '''from shop.inventory import STOCK, reserve, restock'''
+new = '''from shop.inventory import STOCK, reserve, restock, stock_snapshot
+
+
+def test_snapshot_is_independent():
+    copy = stock_snapshot(STOCK)
+    copy["a"] = -1
+    assert STOCK["a"] != -1'''

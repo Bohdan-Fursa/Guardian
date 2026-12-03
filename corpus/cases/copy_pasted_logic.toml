@@ -1,6 +1,6 @@
 description = "Existing function copied with renamed variables instead of reused"
 project = "shop"
-expect = ["clone"]
+expect = ["clone", "dead_code"]  # the copy is not used yet either
 
 [[edit]]
 path = "src/shop/orders.py"

@@ -1,5 +1,11 @@
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import PurePosixPath
+
+
+def is_test_file(path: str) -> bool:
+    name = PurePosixPath(path).name
+    return name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +63,8 @@ class Entity:
     nesting_depth: int | None = None
     logic_nodes: int | None = None
     disabled: bool = False
+    clone_tokens: tuple[str, ...] | None = field(default=None, repr=False)
+    forwards: str | None = None  # callee when the function only passes its parameters on
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,6 +93,10 @@ class FileSnapshot:
     invalid_calls: tuple[InvalidCall, ...] = ()
     ast_nodes: int = 0
     logic_nodes: int = 0
+    # Names the module uses (loads, attributes, imported symbols, identifier strings, decorated
+    # definitions), and for each top-level definition the module names it refers to.
+    references: frozenset[str] = field(default=frozenset(), repr=False)
+    links: tuple[tuple[str, frozenset[str]], ...] = field(default=(), repr=False)
     source: str | None = field(default=None, repr=False, compare=False)
 
 

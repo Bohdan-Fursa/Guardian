@@ -1,0 +1,32 @@
+description = "New handler registered by a decorator, so nothing calls it by name"
+expect = []
+
+[before]
+"app/registry.py" = '''HANDLERS = {}
+
+
+def handler(name):
+    def register(function):
+        HANDLERS[name] = function
+        return function
+    return register
+'''
+"app/handlers.py" = '''from app.registry import handler
+
+
+@handler("ping")
+def ping(request):
+    return "pong"
+'''
+
+[[edit]]
+path = "app/handlers.py"
+old = '''    return "pong"
+'''
+new = '''    return "pong"
+
+
+@handler("echo-request")
+def echo(request):
+    return request
+'''

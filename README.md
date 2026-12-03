@@ -85,6 +85,19 @@ Analyzes changes between a Git baseline and the current working tree.
 - Forbidden architectural dependencies.
 - Suspicious complexity growth.
 
+### Structural Entropy
+
+Signals of decay a change adds relative to its baseline (existing debt is not reported again).
+They are heuristics: policy decides what they mean, by default they ask for a fix.
+
+- Near-duplicates of existing functions instead of reuse (literal values and local names are
+  abstracted; configuration variants and test code are not counted).
+- New definitions nothing uses, and definitions the change leaves without production callers.
+- New functions and classes that only forward their arguments to repository code.
+- A cohesive module gaining a group of definitions that shares nothing with what it already does.
+- A foundation module (others depend on it, it depends on none) starting to depend on a less
+  used module.
+
 ### 02 — Control-Flow & Dependency Analysis
 
 Guardian builds approximate structural representations of Python programs.

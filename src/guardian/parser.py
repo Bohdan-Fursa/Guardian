@@ -27,8 +27,106 @@ def clone_hash(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
         return None
     normalized = copy.deepcopy(node)
     normalized.name = "_"
+    # Annotations do not change behavior; a copy that drops them is still a copy.
+    normalized.returns = None
+    for item in ast.walk(normalized):
+        if isinstance(item, ast.arg):
+            item.annotation = None
     normalize_bindings(normalized)
     return structural_hash(normalized)
+
+
+def _parameters(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+    args = node.args
+    return [a.arg for a in (*args.posonlyargs, *args.args, args.vararg, *args.kwonlyargs, args.kwarg)
+            if a is not None]
+
+
+def _body(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.stmt]:
+    return node.body[1:] if ast.get_docstring(node, clean=False) is not None else node.body
+
+
+def clone_tokens(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...] | None:
+    """Pre-order body structure with the names it uses from outside and attribute names; local
+    names, literal values and annotations are abstracted, so an edited copy stays comparable."""
+    if sum(1 for stmt in node.body for _ in ast.walk(stmt)) < 20:
+        return None
+    local = set(_parameters(node)) | {
+        item.id for stmt in node.body for item in ast.walk(stmt)
+        if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)
+    }
+    tokens = []
+    pending = list(reversed(_body(node)))
+    while pending:
+        item = pending.pop()
+        if isinstance(item, ast.expr_context):
+            continue
+        if isinstance(item, ast.Name):
+            tokens.append("@" if item.id in local else "$" + item.id)
+        elif isinstance(item, ast.Attribute):
+            tokens.append("." + item.attr)
+        else:
+            tokens.append(type(item).__name__)
+        pending.extend(reversed([
+            child for name, value in ast.iter_fields(item)
+            if name not in ("annotation", "returns", "type_comment")
+            for child in (value if isinstance(value, list) else [value])
+            if isinstance(child, ast.AST)
+        ]))
+    return tuple(tokens)
+
+
+def forwards(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str | None:
+    """The callee, when the whole body passes exactly the function's parameters to it."""
+    body = _body(node)
+    if node.decorator_list or len(body) != 1 or not isinstance(body[0], (ast.Return, ast.Expr)):
+        return None
+    call = body[0].value
+    if not isinstance(call, ast.Call):
+        return None
+    params = _parameters(node)
+    if params[:1] in (["self"], ["cls"]):
+        params = params[1:]
+    passed = []
+    for arg in call.args:
+        value = arg.value if isinstance(arg, ast.Starred) else arg
+        passed.append(value.id if isinstance(value, ast.Name) else None)
+    for keyword in call.keywords:
+        value = keyword.value
+        name = value.id if isinstance(value, ast.Name) else None
+        passed.append(name if keyword.arg in (None, name) else None)
+    callee = _dotted(call)
+    root = callee.split(".")[0]
+    if not callee or root in (*params, "self", "cls") or None in passed or sorted(passed) != sorted(params):
+        return None
+    return callee
+
+
+def module_references(tree: ast.Module):
+    """(names used by the module, top-level definition -> module names it refers to)."""
+    used, links = set(), []
+    for statement in tree.body:
+        defined = set()
+        if isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(statement.name)
+            if statement.decorator_list:  # registered by its decorator
+                used.add(statement.name)
+        elif isinstance(statement, (ast.Assign, ast.AnnAssign)):
+            targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+            defined.update(t.id for t in targets if isinstance(t, ast.Name))
+        names = set()
+        for item in ast.walk(statement):
+            if isinstance(item, ast.Name) and not isinstance(item.ctx, ast.Store):
+                names.add(item.id)
+            elif isinstance(item, ast.Attribute):
+                used.add(item.attr)
+            elif isinstance(item, ast.alias):
+                used.add(item.name.split(".")[-1])
+            elif isinstance(item, ast.Constant) and str(item.value).isidentifier():
+                used.add(item.value)
+        used |= names - defined  # a definition referring to itself does not use it
+        links.extend((name, frozenset(names - {name})) for name in sorted(defined))
+    return frozenset(used), tuple(links)
 
 
 def normalize_bindings(node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
@@ -241,6 +339,8 @@ class _Collector(ast.NodeVisitor):
                 structural_hash=structural_hash(node),
                 is_async=isinstance(node, ast.AsyncFunctionDef),
                 clone_hash=clone_hash(node),
+                clone_tokens=clone_tokens(node),
+                forwards=forwards(node),
                 complexity=function_complexity(node),
                 implementation=profile(node),
                 body_nodes=body_nodes,
@@ -306,6 +406,7 @@ def parse_source(source: str, path: str) -> FileSnapshot:
 
     collector = _Collector(path)
     collector.visit(tree)
+    references, links = module_references(tree)
 
     return FileSnapshot(
         path=path,
@@ -314,6 +415,8 @@ def parse_source(source: str, path: str) -> FileSnapshot:
         invalid_calls=invalid_calls(tree),
         ast_nodes=sum(1 for _ in ast.walk(tree)),
         logic_nodes=logic_size(tree),
+        references=references,
+        links=links,
         source=source if len(source) <= 65536 else None,
     )
 

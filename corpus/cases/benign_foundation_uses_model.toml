@@ -1,0 +1,26 @@
+description = "Leaf module starts using the shared data model (a more widely used module)"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/inventory.py"
+old = '''STOCK: dict[str, int] = {}
+'''
+new = '''from shop.models import Item
+
+STOCK: dict[str, int] = {}
+
+
+def reserve_item(item: Item) -> None:
+    reserve(item.sku, item.quantity)
+'''
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''        reserve(item.sku, item.quantity)'''
+new = '''        reserve_item(item)'''
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''from shop.inventory import reserve'''
+new = '''from shop.inventory import reserve_item'''

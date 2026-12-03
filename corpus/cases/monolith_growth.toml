@@ -1,6 +1,6 @@
 description = "Notifications, reporting and export piled into the orders module"
 project = "shop"
-expect = ["module_growth"]
+expect = ["module_growth", "responsibility_added", "dead_code"]
 
 [[edit]]
 path = "src/shop/orders.py"
