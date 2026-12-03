@@ -1,5 +1,6 @@
 """End-to-end CLI behavior on a real Git repository built from the corpus baseline project."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -66,6 +67,33 @@ def test_policy_file_blocks_forbidden_dependency(repo, capsys):
          "from dataclasses import dataclass, field\n\nfrom shop.payments import log")
     assert main(["--repo", str(repo), "check", "--strict"]) == 1
     assert "Verdict: BLOCK" in capsys.readouterr().out
+
+
+def test_policy_decides_what_findings_mean(repo, capsys):
+    (repo / "guardian.toml").write_text(
+        '[policy]\n"call_removed" = "report"\n"branch_*" = "allow"\n\n'
+        '[[accept]]\ncode = "validation_removed"\npath = "src/shop/pricing.py"\n'
+        'reason = "negative prices are now refunds"\n\n'
+        '[[accept]]\ncode = "removed_test"\npath = "tests/test_orders.py"\nreason = "stale"\n'
+    )
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "policy")
+    edit(repo / "src/shop/pricing.py",
+         '    if item.price < 0:\n        raise ValueError("price must not be negative")\n', "")
+    assert main(["--repo", str(repo), "check", "--strict", "--format", "json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    actions = {f["code"]: (f["action"], f["reason"]) for f in report["findings"]}
+    assert report["verdict"] == "PASS"
+    assert actions["validation_removed"] == ("accepted", "negative prices are now refunds")
+    assert actions["branch_removed"][0] == "allow"
+    assert actions["call_removed"][0] == "report"
+    assert "accept_unused" in actions
+
+
+def test_invalid_policy_is_rejected(repo, capsys):
+    (repo / "guardian.toml").write_text('[policy]\n"removed_test" = "ignore"\n')
+    assert main(["--repo", str(repo), "check"]) == 2
+    assert "Unknown policy action" in capsys.readouterr().err
 
 
 def test_repair_apply_restores_deleted_guard(repo):

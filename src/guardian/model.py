@@ -2,6 +2,16 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
+@dataclass(frozen=True, slots=True)
+class Finding:
+    """What an analysis observed; whether it is acceptable is decided by policy."""
+
+    code: str
+    message: str
+    path: str | None = None
+    entity: str | None = None
+
+
 @dataclass(frozen=True, order=True)
 class InvalidCall:
     name: str

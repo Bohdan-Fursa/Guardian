@@ -6,10 +6,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-from guardian.model import RepositorySnapshot
+from guardian.model import Finding, RepositorySnapshot
 
 
-def lint_worktree(root: Path, snapshot: RepositorySnapshot) -> tuple[list[str], str | None]:
+def lint_worktree(root: Path, snapshot: RepositorySnapshot) -> tuple[Finding, ...]:
+    """Ruff diagnostics as `lint` findings; `lint_unavailable` when Ruff could not finish."""
+    findings, problem = _diagnostics(root, snapshot)
+    if problem:
+        findings.append(Finding("lint_unavailable", problem))
+    return tuple(findings)
+
+
+def _diagnostics(root: Path, snapshot: RepositorySnapshot) -> tuple[list[Finding], str | None]:
     executable = Path(sys.executable).with_name("ruff")
     command = str(executable) if executable.is_file() else shutil.which("ruff")
     if not command:
@@ -36,9 +44,13 @@ def lint_worktree(root: Path, snapshot: RepositorySnapshot) -> tuple[list[str], 
             if result.returncode not in (0, 1):
                 return findings, f"Ruff failed (exit {result.returncode})"
             for item in json.loads(result.stdout):
-                path = Path(item["filename"]).relative_to(root)
+                path = Path(item["filename"]).relative_to(root).as_posix()
                 findings.append(
-                    f"{path}:{item['location']['row']}: {item['code']} {item['message']}"
+                    Finding(
+                        "lint",
+                        f"Ruff {path}:{item['location']['row']}: {item['code']} {item['message']}",
+                        path,
+                    )
                 )
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         return findings, f"Ruff incomplete: {exc}"

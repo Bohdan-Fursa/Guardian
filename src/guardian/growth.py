@@ -4,6 +4,7 @@ import ast
 from collections import Counter, defaultdict
 
 from guardian.graph import dependency_edges
+from guardian.model import Finding
 
 CONTAINERS = (ast.List, ast.Tuple, ast.Dict, ast.Set)
 
@@ -68,7 +69,8 @@ def growth_findings(before, after, excluded, old_edges=None, new_edges=None):
             ("nesting_growth", a.nesting_depth, b.nesting_depth, 4, 2),
         ):
             if x is not None and y is not None and y >= minimum and y - x >= delta and y >= 1.5 * x:
-                yield code, "RISK", f"{code}: {b.path}::{b.qualified_name}: {x} -> {y}"
+                yield Finding(code, f"{code}: {b.path}::{b.qualified_name}: {x} -> {y}", b.path,
+                              b.qualified_name)
 
     old_files = {f.path: f for f in before.files if f.path not in excluded}
     new_files = {f.path: f for f in after.files if f.path not in excluded}
@@ -82,7 +84,9 @@ def growth_findings(before, after, excluded, old_edges=None, new_edges=None):
     for path in sorted(old_files.keys() & new_files.keys()):
         x, y = old_files[path].logic_nodes, new_files[path].logic_nodes
         if y >= 600 and y - x >= 300 and y >= 1.5 * x:
-            yield "module_growth", "RISK", f"module logic nodes: {path}: {x} -> {y}"
+            yield Finding("module_growth", f"module logic nodes: {path}: {x} -> {y}", path)
         x, y = old_counts[path], new_counts[path]
         if not excluded and y >= 6 and y - x >= 4 and y >= 1.5 * x:
-            yield "dependency_growth", "RISK", f"internal outgoing dependencies: {path}: {x} -> {y}"
+            yield Finding(
+                "dependency_growth", f"internal outgoing dependencies: {path}: {x} -> {y}", path
+            )

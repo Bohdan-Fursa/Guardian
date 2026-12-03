@@ -9,7 +9,7 @@ from pathlib import Path
 
 from guardian.block_repair import candidate as block_candidate
 from guardian.engine import detect
-from guardian.policy import load_rules
+from guardian.policy import load_policy
 from guardian.repair_verify import verify
 from guardian.snapshot import (
     repository_root,
@@ -330,13 +330,13 @@ def repair(repo: Path, base: str, apply: bool, *, auto: bool = False,
                 tofile=f"b/{path}",
             )
         )
-    rules = load_rules(root)
+    rules = load_policy(root).forbid
     original = detect(before, after, rules)
     repaired = detect(before, snapshot_sources(sources), rules)
 
     # Reject increases in structural finding counts by category.
     def counts(findings):
-        return Counter(f.code for f in findings if f.severity != "INFO")
+        return Counter(f.code for f in findings)
 
     if counts(repaired) - counts(original):
         raise ValueError("Repair refused: new structural findings")

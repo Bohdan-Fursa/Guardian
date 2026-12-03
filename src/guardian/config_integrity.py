@@ -4,7 +4,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from guardian.engine import Finding
+from guardian.model import Finding
 
 CONFIG = "pyproject.toml"
 
@@ -33,11 +33,11 @@ def _as_set(value) -> set[str]:
 def config_findings(before_text: str | None, after_text: str | None) -> tuple[Finding, ...]:
     old, new = _load(before_text), _load(after_text)
     if new is None or old is None:
-        return (Finding("config_unreadable", "UNKNOWN", f"{CONFIG} cannot be parsed"),)
+        return (Finding("config_unreadable", f"{CONFIG} cannot be parsed", CONFIG),)
     result = []
 
     def risk(message):
-        result.append(Finding("config_weakened", "RISK", f"{CONFIG}: {message}"))
+        result.append(Finding("config_weakened", f"{CONFIG}: {message}", CONFIG))
 
     added = _as_set(_get(new, "tool", "ruff", "lint", "ignore")) | _as_set(
         _get(new, "tool", "ruff", "ignore")
@@ -88,11 +88,9 @@ def _revision_text(root: Path, revision: str) -> str | None:
     return proc.stdout.decode("utf-8", "replace") if proc.returncode == 0 else None
 
 
-def config_findings_for(root: Path, base: str, target: str | None) -> tuple[Finding, ...]:
-    before = _revision_text(root, base)
+def config_texts(root: Path, base: str, target: str | None) -> tuple[str | None, str | None]:
+    """Configuration at the baseline and at the target revision or current worktree."""
     if target:
-        after = _revision_text(root, target)
-    else:
-        path = root / CONFIG
-        after = path.read_text() if path.is_file() else None
-    return config_findings(before, after)
+        return _revision_text(root, base), _revision_text(root, target)
+    path = root / CONFIG
+    return _revision_text(root, base), path.read_text() if path.is_file() else None

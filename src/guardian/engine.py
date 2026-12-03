@@ -1,23 +1,17 @@
-"""Shared structural detection for CLI and experiments."""
+"""Shared detection for every entry point: CLI, agent runner, repair and corpus."""
 
 from collections import Counter
-from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from guardian.architecture import ForbiddenDependency, forbidden_edges
+from guardian.behavior_integration import behavior_findings
 from guardian.checks import check_duplicates
+from guardian.config_integrity import config_findings
 from guardian.graph import dependency_edges, new_cycle_edges
 from guardian.growth import growth_findings
 from guardian.implementation import regressions
-from guardian.model import RepositorySnapshot
+from guardian.model import Finding, RepositorySnapshot
 from guardian.symbols import removed_symbol_references
-
-
-@dataclass(frozen=True)
-class Finding:
-    code: str
-    severity: str
-    message: str
 
 
 def _test_counts(snapshot: RepositorySnapshot, excluded: set[str]) -> Counter:
@@ -49,8 +43,8 @@ def _assertion_findings(before, after, excluded):
         ):
             yield Finding(
                 "weakened_assertion",
-                "RISK",
                 f"assertion count decreased or truthy literal added: {key[0]}::{key[1]}",
+                *key,
             )
 
 
@@ -63,7 +57,7 @@ def _disabled_findings(before, after, excluded):
         if e.path in excluded or not e.disabled or key not in previous:
             continue
         if not any(p.disabled for p in previous[key]) and key in _test_counts(after, excluded):
-            yield Finding("disabled_test", "RISK", f"test disabled by skip/xfail: {key[0]}::{key[1]}")
+            yield Finding("disabled_test", f"test disabled by skip/xfail: {key[0]}::{key[1]}", *key)
 
 
 def _relocated(before, after, excluded, missing):
@@ -100,8 +94,8 @@ def detect(
         result.append(
             Finding(
                 "forbidden_dependency",
-                "BLOCK",
                 f"forbidden dependency: {edge.source} -> {edge.target}",
+                edge.source,
             )
         )
     for group in check_duplicates(before, after):
@@ -109,21 +103,24 @@ def detect(
             "exact structural duplication" if audit else "increased exact structural duplication"
         )
         details = "\n".join(f"  {e.path}:{e.line}::{e.qualified_name}" for e in group)
-        result.append(Finding("clone", "RISK", f"{label}\n{details}"))
+        result.append(Finding("clone", f"{label}\n{details}"))
     for issue in (*before.issues, *after.issues):
         result.append(
-            Finding("parse_issue", "UNKNOWN", f"{issue.path}:{issue.line}: {issue.message}")
+            Finding("parse_issue", f"{issue.path}:{issue.line}: {issue.message}", issue.path)
         )
     for cycle in new_cycle_edges(old_edges, edges):
         result.append(
-            Finding("cycle", "RISK", "new edge participates in import cycle: " + " -> ".join(cycle))
+            Finding(
+                "cycle", "new edge participates in import cycle: " + " -> ".join(cycle), cycle[0]
+            )
         )
     for ref in removed_symbol_references(before, after):
         result.append(
             Finding(
                 "removed_symbol",
-                "RISK",
                 f"previously resolved imported symbol missing: {ref.source}::{ref.scope or '<module>'} -> {ref.module}.{ref.name}",
+                ref.source,
+                ref.scope or None,
             )
         )
     old_calls = Counter(
@@ -142,8 +139,9 @@ def detect(
                 result.append(
                     Finding(
                         "invalid_call",
-                        "RISK",
                         f"incompatible direct call: {file.path}:{call.line}::{call.name}",
+                        file.path,
+                        call.name,
                     )
                 )
     excluded = {issue.path for issue in (*before.issues, *after.issues)}
@@ -152,15 +150,25 @@ def detect(
     )
     for (path, name), count in sorted(missing.items()):
         result.append(
-            Finding("removed_test", "RISK", f"test definition missing: {path}::{name} ({count})")
+            Finding("removed_test", f"test definition missing: {path}::{name} ({count})", path, name)
         )
     result.extend(_assertion_findings(before, after, excluded))
     result.extend(_disabled_findings(before, after, excluded))
-    result.extend(
-        Finding(*item)
-        for item in regressions(before, after, excluded, set(_test_counts(before, excluded)))
-    )
-    result.extend(
-        Finding(*item) for item in growth_findings(before, after, excluded, old_edges, edges)
-    )
+    result.extend(regressions(before, after, excluded, set(_test_counts(before, excluded))))
+    result.extend(growth_findings(before, after, excluded, old_edges, edges))
     return tuple(result)
+
+
+def analyze(
+    before: RepositorySnapshot,
+    after: RepositorySnapshot,
+    rules: tuple[ForbiddenDependency, ...] = (),
+    *,
+    audit: bool = False,
+    config: tuple[str | None, str | None] = (None, None),
+) -> tuple[Finding, ...]:
+    """Every revision-comparing analysis; an audit has no baseline to compare behavior or config."""
+    findings = detect(before, after, rules, audit=audit)
+    if audit:
+        return findings
+    return findings + behavior_findings(before, after) + config_findings(*config)

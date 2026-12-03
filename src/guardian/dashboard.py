@@ -4,9 +4,10 @@ import sys
 from collections import Counter
 
 from guardian.diff import compare_snapshots
+from guardian.policy import CODES
 
 
-def print_dashboard(before, after, findings, diagnostics, unavailable, rules, root, elapsed):
+def print_dashboard(before, after, decisions, policy, root, elapsed):
     color = (
         sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb"
     )
@@ -74,58 +75,21 @@ def print_dashboard(before, after, findings, diagnostics, unavailable, rules, ro
     changes = Counter(c.kind.value for c in compare_snapshots(before, after).changes)
     summary = ", ".join(f"{k}: {v}" for k, v in sorted(changes.items())) or "none"
     print(f"  Changes      {summary}")
+    palette = {"OK": "36", "RISK": "33", "BLOCK": "31", "UNKNOWN": "33", "SKIP": "90"}
     print()
-    for label, codes in (
-        ("Python parsing", {"parse_issue"}),
-        ("Duplicate growth", {"clone"}),
-        ("New dependency cycles", {"cycle"}),
-        ("Removed imported symbols", {"removed_symbol"}),
-        ("Direct call signatures", {"invalid_call"}),
-        ("Test integrity", {"removed_test", "weakened_assertion"}),
-        (
-            "Implementation integrity",
-            {
-                "implementation_stub",
-                "validation_removed",
-                "branch_removed",
-                "exception_suppressed",
-                "call_removed",
-                "control_bypass",
-                "control_restricted",
-            },
-        ),
-        (
-            "Growth control",
-            {
-                "function_growth",
-                "complexity_growth",
-                "nesting_growth",
-                "module_growth",
-                "dependency_growth",
-            },
-        ),
-        ("Architecture policy", {"forbidden_dependency"}),
-    ):
-        matches = [f for f in findings if f.code in codes]
+    for area in dict.fromkeys(area for _, _, area in CODES.values() if area):
+        matches = [d for d in decisions if CODES[d.finding.code][2] == area]
+        actions = {d.action for d in matches if d.kind == "degradation"}
         status = (
             "BLOCK"
-            if any(f.severity == "BLOCK" for f in matches)
+            if "deny" in actions
             else "RISK"
-            if any(f.severity == "RISK" for f in matches)
+            if "feedback" in actions
             else "UNKNOWN"
-            if before.issues or after.issues
+            if before.issues or after.issues or any(d.kind == "incomplete" for d in matches)
             else "SKIP"
-            if label == "Architecture policy" and not rules
+            if area == "Architecture policy" and not policy.forbid
             else "OK"
         )
-        palette = {"OK": "36", "RISK": "33", "BLOCK": "31", "UNKNOWN": "33", "SKIP": "90"}
-        print(f"  {tint(f'[{status:7}]', palette[status])} {label}")
-    behavior = [f for f in findings if f.code.startswith("behavior_")]
-    if behavior:
-        status = "RISK" if any(f.severity == "RISK" for f in behavior) else "INFO"
-        print(
-            f"  {tint(f'[{status:7}]', '33' if status == 'RISK' else '36')} Behavioral verification"
-        )
-    status = "RISK" if diagnostics else "UNKNOWN" if unavailable or after.issues else "OK"
-    print(f"  {tint(f'[{status:7}]', '36' if status == 'OK' else '33')} Ruff (worktree)")
+        print(f"  {tint(f'[{status:7}]', palette[status])} {area}")
     print(f"\n  Analysis: {elapsed:.3f}s\n")

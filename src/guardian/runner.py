@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from guardian.engine import detect
-from guardian.policy import load_rules
+from guardian.policy import load_policy
 from guardian.repair import repair
 from guardian.repair_verify import verify
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
@@ -26,9 +26,9 @@ def _banner(message, color):
     print(f'\033[{color}m{message}\033[0m' if use_color else message, flush=True)
 
 
-def _findings(root, before, rules):
-    return [f for f in detect(before, snapshot_worktree(root), rules)
-            if f.severity != 'INFO']
+def _findings(root, before, policy):
+    decisions = policy.decide(detect(before, snapshot_worktree(root), policy.forbid))
+    return [d for d in decisions if d.failing or d.kind == 'incomplete']
 
 
 def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex'):
@@ -41,7 +41,7 @@ def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex'):
         raise ValueError('Run requires a clean worktree; commit or stash your changes first')
     base = _git(root, 'rev-parse', 'HEAD').decode().strip()
     before = snapshot_revision(root, base)
-    rules = load_rules(root)
+    policy = load_policy(root)
     if verify(root, {}, verifier, timeout) != 0:
         raise ValueError('Baseline verification failed; agent was not started')
     task = prompt
@@ -66,8 +66,8 @@ def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex'):
                 raise ValueError('Repair verification inconclusive; review manually')
             if status == 0:
                 _banner('REGRESSION NEUTRALIZED', '1;32')
-        findings = _findings(root, before, rules)
-        report = '\n'.join(f'{f.severity} — {f.message}' for f in findings)
+        findings = _findings(root, before, policy)
+        report = '\n'.join(f'{d.label} — {d.finding.message}' for d in findings)
         if report:
             print(report)
         if status == 0 and not findings:

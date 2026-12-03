@@ -249,6 +249,37 @@ Strict checks use explicit exit codes:
 
 Incomplete coverage takes precedence over a displayed risk verdict.
 
+Machine-readable output for other tools and agents: `guardian check --format json`.
+
+### Policy
+
+Analyses report what changed; `guardian.toml` decides what that means for the repository.
+By default an explicit `forbid` rule blocks and every other degradation asks for a fix.
+
+```toml
+[[forbid]]                      # architecture rule: source must not import target
+source = "src/domain/*.py"
+target = "src/infra/*.py"
+
+[policy]                        # code or glob -> allow | report | feedback | deny
+"call_removed" = "report"
+"*_growth" = "feedback"
+
+[[accept]]                      # a justified degradation stays visible, with its reason
+code = "validation_removed"
+path = "src/shop/pricing.py"
+entity = "line_total"
+reason = "negative prices are now refunds"
+```
+
+An `accept` entry that no longer matches a finding is reported so it can be removed.
+
+### Degradation corpus
+
+`corpus/` holds realistic degradation scenarios with the findings Guardian should report,
+including pinned known gaps. It drives the tests and `guardian benchmark`
+(per-detector precision and recall).
+
 ---
 
 ## Current Limitations

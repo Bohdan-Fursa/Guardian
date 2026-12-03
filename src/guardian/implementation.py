@@ -5,7 +5,7 @@ from collections import Counter
 
 from guardian.control_flow import changes as flow_changes
 from guardian.control_flow import profile as flow_profile
-from guardian.model import ImplementationProfile
+from guardian.model import Finding, ImplementationProfile
 
 
 def _body(statements):
@@ -76,8 +76,9 @@ def regressions(before, after, excluded, protected_tests):
             continue
         a, b = prior.implementation, current.implementation
         location = f"{current.path}:{current.line}::{current.qualified_name}"
+        where = (current.path, current.qualified_name)
         if not a.stub and b.stub:
-            yield "implementation_stub", "RISK", f"implementation replaced by stub: {location}"
+            yield Finding("implementation_stub", f"implementation replaced by stub: {location}", *where)
             continue
         for code, lost, label in (
             ("validation_removed", a.guards - b.guards, "assert/raise statements decreased"),
@@ -89,13 +90,13 @@ def regressions(before, after, excluded, protected_tests):
             ),
         ):
             if lost > 0:
-                yield code, "RISK", f"{label} ({lost}): {location}"
+                yield Finding(code, f"{label} ({lost}): {location}", *where)
         bypasses, restricted = flow_changes(a.flow, b.flow)
         if bypasses:
-            yield "control_bypass", "RISK", f"new exit may bypass existing operations ({bypasses}): {location}"
+            yield Finding("control_bypass", f"new exit may bypass existing operations ({bypasses}): {location}", *where)
         if restricted:
-            yield "control_restricted", "RISK", f"existing operations under changed controls ({restricted}): {location}"
+            yield Finding("control_restricted", f"existing operations under changed controls ({restricted}): {location}", *where)
         removed = Counter(dict(a.calls)) - Counter(dict(b.calls))
         if removed:
             details = ", ".join(f"{name} ({count})" for name, count in sorted(removed.items()))
-            yield "call_removed", "RISK", f"call expressions decreased: {location}: {details}"
+            yield Finding("call_removed", f"call expressions decreased: {location}: {details}", *where)

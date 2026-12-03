@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from guardian.engine import detect
-from guardian.policy import load_rules
+from guardian.policy import CODES, load_policy
 from guardian.snapshot import python_files, repository_root, snapshot_sources
 
 
@@ -110,13 +110,13 @@ def run(root):
     before = snapshot_sources(sources)
     if before.issues:
         raise ValueError("Baseline has parse issues")
-    rules = load_rules(root)
+    rules = load_policy(root).forbid
     rows = []
     for family, target, expected, replacement in candidates(sources):
         path = target.split(":", 1)[0]
         after = snapshot_sources({**sources, path: replacement})
         findings = detect(before, after, rules)
-        codes = sorted({f.code for f in findings if f.severity in ("RISK", "BLOCK")})
+        codes = sorted({f.code for f in findings if CODES[f.code][0] == "degradation"})
         outcome = (
             "unknown"
             if after.issues

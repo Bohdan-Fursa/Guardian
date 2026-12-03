@@ -4,8 +4,7 @@ from collections import Counter
 
 from guardian.behavior import compare
 from guardian.diff import ChangeKind, compare_snapshots
-from guardian.engine import Finding
-from guardian.model import EntityKind, RepositorySnapshot
+from guardian.model import EntityKind, Finding, RepositorySnapshot
 
 MAX_FUNCTIONS = 32
 
@@ -46,17 +45,19 @@ def behavior_findings(before: RepositorySnapshot, after: RepositorySnapshot) -> 
             findings.append(
                 Finding(
                     "behavior_changed",
-                    "RISK",
                     f"isolated body differs: {path}::{name}; inputs={result['inputs']!r}; "
                     f"before={result['before']!r}; after={result['after']!r}",
+                    path,
+                    name,
                 )
             )
         elif status == "MATCHED":
             findings.append(
                 Finding(
                     "behavior_matched",
-                    "INFO",
                     f"isolated body matched: {path}::{name} ({result['checked']} inputs)",
+                    path,
+                    name,
                 )
             )
     summary = ", ".join(
@@ -77,5 +78,5 @@ def behavior_findings(before: RepositorySnapshot, after: RepositorySnapshot) -> 
         summary += "; reasons: " + ", ".join(
             f"{reason}={count}" for reason, count in sorted(reasons.items())
         )
-    findings.append(Finding("behavior_coverage", "INFO", f"behavior coverage: {summary}"))
+    findings.append(Finding("behavior_coverage", f"behavior coverage: {summary}"))
     return tuple(findings)

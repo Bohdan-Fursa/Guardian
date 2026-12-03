@@ -3,24 +3,24 @@ import json
 import subprocess
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from time import perf_counter
 
 from guardian.architecture import ForbiddenDependency, complexity_growth
 from guardian.behavior import compare as compare_behavior
-from guardian.behavior_integration import behavior_findings
 from guardian.block_repair import preview as block_preview
-from guardian.config_integrity import config_findings_for
+from guardian.config_integrity import config_texts
+from guardian.corpus import benchmark
 from guardian.dashboard import print_dashboard
 from guardian.diff import compare_snapshots
-from guardian.engine import detect
+from guardian.engine import analyze
 from guardian.graph import dependency_edges
 from guardian.history import history
 from guardian.lint import lint_worktree
-from guardian.model import RepositorySnapshot
-from guardian.mutation import benchmark
+from guardian.model import Finding, RepositorySnapshot
 from guardian.pdg import report as pdg_report
-from guardian.policy import load_rules
+from guardian.policy import load_policy, verdict
 from guardian.repair import repair
 from guardian.runner import AGENTS, run
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
@@ -138,14 +138,13 @@ def main(argv: list[str] | None = None) -> int:
     behavior.add_argument("before", type=Path)
     behavior.add_argument("after", type=Path)
     behavior.add_argument("function")
-    bench = commands.add_parser("benchmark")
-    bench.add_argument("--count", type=int, default=0)
-    bench.add_argument("--seed", type=int, default=0)
+    commands.add_parser("benchmark", help="Detector precision and recall on the corpus")
     historical = commands.add_parser("history")
     historical.add_argument("--limit", type=int, default=30)
     audit_parser = commands.add_parser("audit")
     audit_parser.add_argument("--strict", action="store_true")
     audit_parser.add_argument("--forbid", nargs=2, action="append", default=[])
+    audit_parser.add_argument("--format", choices=("text", "json"), default="text")
 
     for command in ("diff", "check"):
         comparison = commands.add_parser(command)
@@ -154,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         if command == "check":
             comparison.add_argument("--strict", action="store_true")
             comparison.add_argument("--forbid", nargs=2, action="append", default=[])
+            comparison.add_argument("--format", choices=("text", "json"), default="text")
 
     args = parser.parse_args(argv)
 
@@ -161,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     if dashboard:
         args.command = "check"
         args.base, args.target, args.strict, args.forbid = "HEAD", None, True, []
+        args.format = "text"
     started = perf_counter()
 
     try:
@@ -183,9 +184,7 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result, indent=2))
             return {"MATCHED": 0, "CHANGED": 1}.get(result["status"], 2)
         if args.command == "benchmark":
-            if args.count < 0:
-                parser.error("--count must be nonnegative")
-            print(json.dumps(benchmark(args.count, args.seed), indent=2))
+            print(json.dumps(benchmark(repository_root(args.repo) / "corpus"), indent=2))
             return 0
         if args.command == "history":
             if args.limit < 1:
@@ -203,55 +202,41 @@ def main(argv: list[str] | None = None) -> int:
         after = snapshot_revision(args.repo, target) if target else snapshot_worktree(args.repo)
 
         if args.command in ("check", "audit"):
-            rules = load_rules(repository_root(args.repo)) + tuple(
-                ForbiddenDependency(*pair) for pair in args.forbid
+            root = repository_root(args.repo)
+            policy = load_policy(root)
+            policy = replace(
+                policy, forbid=policy.forbid + tuple(ForbiddenDependency(*p) for p in args.forbid)
             )
-            findings = detect(before, after, rules, audit=audit)
-            if not audit:
-                findings += behavior_findings(before, after)
-                findings += config_findings_for(repository_root(args.repo), args.base, args.target)
+            config = (None, None) if audit else config_texts(root, args.base, args.target)
+            findings = analyze(before, after, policy.forbid, audit=audit, config=config)
             # Ruff checks the whole current worktree, not a historical revision.
-            diagnostics, unavailable = (
-                ([], "Ruff revision analysis not supported")
+            findings += (
+                (Finding("lint_unavailable", "Ruff revision analysis not supported"),)
                 if target
-                else lint_worktree(repository_root(args.repo), after)
+                else lint_worktree(root, after)
             )
-            if dashboard:
-                print_dashboard(
-                    before,
-                    after,
-                    findings,
-                    diagnostics,
-                    unavailable,
-                    rules,
-                    repository_root(args.repo),
-                    perf_counter() - started,
+            decisions = policy.decide(findings)
+            outcome, incomplete = verdict(decisions)
+            if args.format == "json":
+                print(json.dumps({"verdict": outcome, "complete": not incomplete,
+                                  "findings": [d.as_dict() for d in decisions]}, indent=2))
+            else:
+                if dashboard:
+                    print_dashboard(before, after, decisions, policy, root,
+                                    perf_counter() - started)
+                for d in decisions:
+                    if d.label:
+                        accepted = f" (accepted: {d.reason})" if d.reason else ""
+                        print(f"{d.label} — {d.finding.message}{accepted}")
+                print(
+                    f"Verdict: {outcome} — structural checks, bounded behavior checks (comparison only), and current-worktree Ruff"
                 )
-            for finding in findings:
-                print(f"{finding.severity} — {finding.message}")
-            for diagnostic in diagnostics:
-                print(f"RISK — Ruff {diagnostic}")
-            if unavailable:
-                print(f"UNKNOWN — {unavailable}")
-            incomplete = bool(before.issues or after.issues or unavailable)
-            verdict = (
-                "BLOCK"
-                if any(f.severity == "BLOCK" for f in findings)
-                else "RISK"
-                if diagnostics or any(f.severity == "RISK" for f in findings)
-                else "UNKNOWN"
-                if incomplete
-                else "PASS"
-            )
-            print(
-                f"Verdict: {verdict} — structural checks, bounded behavior checks (comparison only), and current-worktree Ruff"
-            )
-            if incomplete:
-                print("Coverage: incomplete")
+                if incomplete:
+                    print("Coverage: incomplete")
             if args.strict:
                 if incomplete:
                     return 2
-                if verdict in ("RISK", "BLOCK"):
+                if outcome in ("RISK", "BLOCK"):
                     return 1
             return 0
 
