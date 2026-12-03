@@ -28,7 +28,41 @@ COMPARE = {
     ast.Gt: operator.gt,
     ast.GtE: operator.ge,
 }
-BUILTINS = {"bool": bool, "abs": abs}
+
+
+def _range(*args):
+    if any(type(a) not in (int, bool) for a in args):
+        raise TypeError("range arguments must be integers")
+    if len(range(*args)) > MAX_ITEMS:
+        raise BudgetExceeded()
+    return list(range(*args))
+
+
+# name -> (callable, permitted positional argument counts)
+BUILTINS = {
+    "bool": (bool, (1,)),
+    "abs": (abs, (1,)),
+    "len": (len, (1,)),
+    "min": (min, (2,)),
+    "max": (max, (2,)),
+    "range": (_range, (1, 2)),
+}
+EXCEPTIONS = {
+    cls.__name__: cls
+    for cls in (
+        Exception,
+        ArithmeticError,
+        LookupError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        ZeroDivisionError,
+        AssertionError,
+        RuntimeError,
+        OverflowError,
+    )
+}
 VALUES = (None, False, True, -10, -1, 0, 1, 2, 10)
 
 
@@ -62,13 +96,41 @@ def bounded(value):
     return value
 
 
+def _handler_classes(type_node, strict=False):
+    """Exception classes named by an except clause; None means a bare ``except``."""
+    if type_node is None:
+        return (BaseException,) if not strict else ()
+    names = type_node.elts if isinstance(type_node, ast.Tuple) else [type_node]
+    classes = []
+    for item in names:
+        if not isinstance(item, ast.Name) or item.id not in EXCEPTIONS:
+            return ()
+        classes.append(EXCEPTIONS[item.id])
+    return tuple(classes)
+
+
+def container_owner(tree, node):
+    for item in tree.body:
+        if isinstance(item, ast.ClassDef) and node in item.body:
+            return item
+    return None
+
+
 def function(source, name):
     if len(source) > 65536:
         raise BudgetExceeded()
     tree = ast.parse(source)
     # Validate Python syntax and scope rules without executing the code.
     compile(tree, "<guardian>", "exec")
-    matches = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
+    container = tree.body
+    owner, _, leaf = name.rpartition(".")
+    if owner:
+        classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == owner]
+        if len(classes) != 1 or classes[0].bases or classes[0].keywords or classes[0].decorator_list:
+            raise Unsupported("unsupported class")
+        container = classes[0].body
+        name = leaf
+    matches = [n for n in container if isinstance(n, ast.FunctionDef) and n.name == name]
     if len(matches) != 1:
         raise Unsupported()
     node = matches[0]
@@ -106,6 +168,14 @@ def function(source, name):
         ast.Or,
         ast.Pass,
         ast.Assert,
+        ast.AugAssign,
+        ast.For,
+        ast.While,
+        ast.Break,
+        ast.Continue,
+        ast.Raise,
+        ast.Try,
+        ast.ExceptHandler,
         ast.List,
         ast.Tuple,
         ast.Dict,
@@ -118,24 +188,55 @@ def function(source, name):
     nodes = list(ast.walk(node))
     if len(nodes) > 256:
         raise BudgetExceeded()
+    raised = {id(n.exc) for n in nodes if isinstance(n, ast.Raise) and isinstance(n.exc, ast.Call)}
     for item in nodes:
         if not isinstance(item, allowed) or (
             isinstance(item, ast.FunctionDef) and item is not node
         ):
             raise Unsupported(f"syntax: {type(item).__name__}")
-        if isinstance(item, ast.Call) and (
+        if isinstance(item, ast.Call) and id(item) in raised:
+            if (
+                not isinstance(item.func, ast.Name)
+                or item.func.id not in EXCEPTIONS
+                or len(item.args) > 1
+                or item.keywords
+                or not all(isinstance(a, ast.Constant) for a in item.args)
+            ):
+                raise Unsupported("raise outside supported subset")
+        elif isinstance(item, ast.Call) and (
             not isinstance(item.func, ast.Name)
             or item.func.id not in BUILTINS
-            or len(item.args) != 1
+            or len(item.args) not in BUILTINS[item.func.id][1]
             or item.keywords
         ):
             raise Unsupported("call outside supported subset")
+        if isinstance(item, ast.Raise) and (
+            item.cause is not None
+            or item.exc is None
+            or not (
+                isinstance(item.exc, ast.Call)
+                or (isinstance(item.exc, ast.Name) and item.exc.id in EXCEPTIONS)
+            )
+        ):
+            raise Unsupported("raise outside supported subset")
         if isinstance(item, ast.Constant):
             bounded(item.value)
         if isinstance(item, ast.Assign) and not all(isinstance(t, ast.Name) for t in item.targets):
             raise Unsupported()
+        if isinstance(item, (ast.For, ast.While)) and item.orelse:
+            raise Unsupported("loop else clause")
+        if isinstance(item, ast.For) and not isinstance(item.target, ast.Name):
+            raise Unsupported("loop target")
+        if isinstance(item, ast.AugAssign) and not isinstance(item.target, ast.Name):
+            raise Unsupported("augmented target")
+        if isinstance(item, ast.Try):
+            if item.orelse or item.finalbody or not item.handlers:
+                raise Unsupported("try clauses")
+            for handler in item.handlers:
+                if handler.name is not None or not _handler_classes(handler.type, strict=True):
+                    raise Unsupported("except clause")
     if any(isinstance(item, ast.Call) for item in nodes) and any(
-        item is not node for item in tree.body
+        item is not node and item is not container_owner(tree, node) for item in tree.body
     ):
         raise Unsupported("builtin binding not established in isolated source")
     return node
@@ -174,7 +275,7 @@ def execute(node, values):
             name = n.func.id
             if name in env or name in local_names:
                 raise Unsupported("shadowed builtin")
-            return bounded(BUILTINS[name](expr(n.args[0])))
+            return bounded(BUILTINS[name][0](*(expr(arg) for arg in n.args)))
         if isinstance(n, (ast.List, ast.Tuple)):
             items = [expr(item) for item in n.elts]
             return bounded(items if isinstance(n, ast.List) else tuple(items))
@@ -229,41 +330,90 @@ def execute(node, values):
         for n in body:
             tick()
             if isinstance(n, ast.Return):
-                return True, expr(n.value) if n.value else None
+                return "return", expr(n.value) if n.value else None
             if isinstance(n, ast.Assign):
                 value = expr(n.value)
                 for target in n.targets:
                     env[target.id] = value
+            elif isinstance(n, ast.AugAssign):
+                if n.target.id not in env:
+                    raise UnboundLocalError(
+                        f"cannot access local variable '{n.target.id}' "
+                        "where it is not associated with a value"
+                    )
+                right = expr(n.value)
+                env[n.target.id] = bounded(BINARY[type(n.op)](env[n.target.id], right))
             elif isinstance(n, ast.Assert):
                 if not expr(n.test):
                     if n.msg is None:
                         raise AssertionError()
                     raise AssertionError(expr(n.msg))
             elif isinstance(n, ast.If):
-                done, value = block(n.body if expr(n.test) else n.orelse)
-                if done:
-                    return done, value
+                flag, value = block(n.body if expr(n.test) else n.orelse)
+                if flag:
+                    return flag, value
+            elif isinstance(n, ast.While):
+                while expr(n.test):
+                    tick()
+                    flag, value = block(n.body)
+                    if flag == "return":
+                        return flag, value
+                    if flag == "break":
+                        break
+            elif isinstance(n, ast.For):
+                iterable = expr(n.iter)
+                if type(iterable) is dict:
+                    iterable = list(iterable)
+                if type(iterable) not in (list, tuple, str):
+                    raise TypeError("object is not iterable")
+                for item in list(iterable):
+                    tick()
+                    env[n.target.id] = item
+                    flag, value = block(n.body)
+                    if flag == "return":
+                        return flag, value
+                    if flag == "break":
+                        break
+            elif isinstance(n, ast.Break):
+                return "break", None
+            elif isinstance(n, ast.Continue):
+                return "continue", None
+            elif isinstance(n, ast.Raise):
+                exc = n.exc
+                if isinstance(exc, ast.Name):
+                    raise EXCEPTIONS[exc.id]()
+                raise EXCEPTIONS[exc.func.id](*(arg.value for arg in exc.args))
+            elif isinstance(n, ast.Try):
+                try:
+                    flag, value = block(n.body)
+                except (Unsupported, BudgetExceeded):
+                    raise
+                except Exception as exc:
+                    for handler in n.handlers:
+                        if isinstance(exc, _handler_classes(handler.type) or ()):
+                            flag, value = block(handler.body)
+                            break
+                    else:
+                        raise
+                if flag:
+                    return flag, value
             elif not isinstance(n, ast.Pass):
                 raise Unsupported()
-        return False, None
+        return None, None
 
     try:
         value = block(node.body)[1]
         return ("return", type(value).__name__, value)
-    except (
-        TypeError,
-        ZeroDivisionError,
-        UnboundLocalError,
-        AssertionError,
-        IndexError,
-        KeyError,
-        ValueError,
-        OverflowError,
-    ) as exc:
+    except (Unsupported, BudgetExceeded, RecursionError):
+        raise
+    except Exception as exc:  # noqa: BLE001 - interpreter reports guest exceptions as outcomes
         return ("exception", type(exc).__name__, str(exc))
 
 
 def outcome_key(value):
+    if type(value) is tuple and value[:1] == ("exception",) and value[1] == "TypeError":
+        # TypeError wording depends on the exact operator used; compare the type only.
+        value = ("exception", "TypeError", "")
     if type(value) in (tuple, list):
         return type(value).__name__, tuple(outcome_key(item) for item in value)
     if type(value) is dict:
@@ -294,7 +444,7 @@ def compare(before, after, name):
             for values in product(VALUES, repeat=count)
         ]
         if any(
-            isinstance(n, (ast.List, ast.Tuple, ast.Dict, ast.Subscript))
+            isinstance(n, (ast.List, ast.Tuple, ast.Dict, ast.Subscript, ast.For, ast.Call))
             or isinstance(n, ast.Constant)
             and isinstance(n.value, str)
             for node in (old, new)

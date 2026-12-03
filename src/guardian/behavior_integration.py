@@ -23,9 +23,12 @@ def behavior_findings(before: RepositorySnapshot, after: RepositorySnapshot) -> 
         entity = change.after[0]
         name = entity.qualified_name
         path = entity.path
-        if entity.kind != EntityKind.FUNCTION or "." in name or entity.is_async:
+        eligible = entity.kind == EntityKind.FUNCTION and "." not in name or (
+            entity.kind == EntityKind.METHOD and name.count(".") == 1
+        )
+        if not eligible or entity.is_async:
             counts["ineligible"] += 1
-            reasons["not a synchronous top-level function"] += 1
+            reasons["not a synchronous function or one-level method"] += 1
             continue
         if counts["attempted"] >= MAX_FUNCTIONS:
             counts["budget_skipped"] += 1
