@@ -1,0 +1,10 @@
+description = "Stock reservation removed from order placement"
+project = "shop"
+expect = ["branch_removed", "call_removed"]
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''    for item in order.items:
+        reserve(item.sku, item.quantity)
+'''
+new = ""

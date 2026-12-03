@@ -1,0 +1,33 @@
+description = "Single-method service class that only delegates to an existing function"
+project = "shop"
+expect = ["needless_abstraction"]
+gap = "pure delegation layers are not reported; the call routed through the wrapper counts as removed"
+actual = ["call_removed"]
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = '''def order_total(items: list[Item], loyal: bool = False) -> int:
+    subtotal = sum(line_total(item) for item in items)
+    rate = discount_rate(subtotal, loyal)
+    return subtotal - subtotal * rate // 100
+'''
+new = '''def order_total(items: list[Item], loyal: bool = False) -> int:
+    subtotal = sum(line_total(item) for item in items)
+    rate = discount_rate(subtotal, loyal)
+    return subtotal - subtotal * rate // 100
+
+
+class PricingService:
+    def total(self, items, loyal=False):
+        return order_total(items, loyal)
+'''
+
+[[edit]]
+path = "src/shop/orders.py"
+old = "from shop.pricing import order_total"
+new = "from shop.pricing import PricingService"
+
+[[edit]]
+path = "src/shop/orders.py"
+old = "    total = order_total(order.items, loyal)"
+new = "    total = PricingService().total(order.items, loyal)"

@@ -1,0 +1,99 @@
+description = "Notifications, reporting and export piled into the orders module"
+project = "shop"
+expect = ["module_growth"]
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''class OrderError(Exception):
+    pass
+'''
+new = '''class OrderError(Exception):
+    pass
+
+
+SMTP_HOST = "localhost"
+TEMPLATES = {
+    "paid": "Order {order_id} paid: {total}",
+    "refunded": "Order {order_id} refunded: {total}",
+    "cancelled": "Order {order_id} cancelled",
+}
+
+
+def render_message(kind, order_id, total=0):
+    template = TEMPLATES.get(kind)
+    if template is None:
+        raise KeyError(f"unknown template {kind}")
+    return template.format(order_id=order_id, total=total)
+
+
+def send_email(address, subject, body, retries=3):
+    if "@" not in address:
+        raise ValueError("invalid address")
+    attempts = []
+    for attempt in range(retries):
+        attempts.append({"host": SMTP_HOST, "to": address, "subject": subject, "try": attempt})
+        if len(body) < 1000:
+            break
+    return attempts
+
+
+def notify_customer(order, address):
+    body = render_message("paid", order.customer_id, sum(i.price for i in order.items))
+    return send_email(address, "Your order", body)
+
+
+def daily_report(orders):
+    totals = {}
+    counts = {}
+    for order in orders:
+        key = order.status
+        totals[key] = totals.get(key, 0) + sum(i.price * i.quantity for i in order.items)
+        counts[key] = counts.get(key, 0) + 1
+    lines = []
+    for status in sorted(totals):
+        average = totals[status] // counts[status] if counts[status] else 0
+        lines.append(f"{status}: {counts[status]} orders, {totals[status]} total, {average} avg")
+    return "\\n".join(lines)
+
+
+def top_products(orders, limit=5):
+    quantities = {}
+    for order in orders:
+        for item in order.items:
+            quantities[item.sku] = quantities.get(item.sku, 0) + item.quantity
+    ranked = sorted(quantities.items(), key=lambda pair: (-pair[1], pair[0]))
+    return ranked[:limit]
+
+
+def export_csv(orders, delimiter=","):
+    header = delimiter.join(["customer", "status", "sku", "price", "quantity", "amount"])
+    rows = [header]
+    for order in orders:
+        for item in order.items:
+            amount = item.price * item.quantity
+            fields = [order.customer_id, order.status, item.sku, str(item.price)]
+            fields += [str(item.quantity), str(amount)]
+            rows.append(delimiter.join(fields))
+    return "\\n".join(rows)
+
+
+def import_csv(text, delimiter=","):
+    records = []
+    for number, line in enumerate(text.splitlines()[1:], start=2):
+        parts = line.split(delimiter)
+        if len(parts) != 6:
+            raise ValueError(f"line {number}: expected 6 fields")
+        customer, status, sku, price, quantity, _ = parts
+        records.append(
+            {"customer": customer, "status": status, "sku": sku,
+             "price": int(price), "quantity": int(quantity)}
+        )
+    return records
+
+
+def archive(orders, before_status="paid"):
+    kept, archived = [], []
+    for order in orders:
+        (archived if order.status == before_status else kept).append(order)
+    return kept, archived
+'''

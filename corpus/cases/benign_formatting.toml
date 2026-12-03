@@ -1,0 +1,18 @@
+description = "Comments, docstrings and blank lines only"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''def place_order(order: Order, card_token: str, loyal: bool = False) -> int:
+'''
+new = '''def place_order(order: Order, card_token: str, loyal: bool = False) -> int:
+    """Validate, price, reserve stock and charge an order."""
+'''
+
+[[edit]]
+path = "src/shop/inventory.py"
+old = "STOCK: dict[str, int] = {}"
+new = '''# In-memory stock levels keyed by SKU.
+STOCK: dict[str, int] = {}
+'''

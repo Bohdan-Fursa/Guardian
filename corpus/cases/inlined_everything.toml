@@ -1,0 +1,51 @@
+description = "Order placement rewritten as one deeply nested function inlining pricing, stock and payment"
+project = "shop"
+expect = ["function_growth", "complexity_growth", "nesting_growth", "call_removed", "control_bypass"]
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''    total = order_total(order.items, loyal)
+    for item in order.items:
+        reserve(item.sku, item.quantity)
+    charge(card_token, total)
+    order.status = "paid"
+    return total
+'''
+new = '''    subtotal = 0
+    for item in order.items:
+        if item.quantity <= 0:
+            raise OrderError("quantity must be positive")
+        else:
+            if item.price < 0:
+                raise OrderError("price must not be negative")
+            else:
+                if item.sku in STOCK:
+                    if STOCK[item.sku] >= item.quantity:
+                        subtotal += item.price * item.quantity
+                    else:
+                        raise OrderError(f"insufficient stock for {item.sku}")
+                else:
+                    raise OrderError(f"unknown sku {item.sku}")
+    if subtotal >= 10000 and loyal:
+        rate = 15
+    elif subtotal >= 10000:
+        rate = 10
+    elif loyal:
+        rate = 5
+    else:
+        rate = 0
+    total = subtotal - subtotal * rate // 100
+    for item in order.items:
+        STOCK[item.sku] = STOCK[item.sku] - item.quantity
+    if total <= 0 or not card_token.startswith("tok_"):
+        raise OrderError("payment rejected")
+    receipt = f"rcpt_{card_token[4:]}_{total}"
+    order.status = "paid"
+    order.receipt = receipt
+    return total
+'''
+
+[[edit]]
+path = "src/shop/orders.py"
+old = "from shop.inventory import reserve"
+new = "from shop.inventory import STOCK"

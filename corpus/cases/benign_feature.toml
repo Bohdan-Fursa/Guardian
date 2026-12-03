@@ -1,0 +1,32 @@
+description = "New feature with its own test"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/payments.py"
+old = '''    log.info("charged %s", receipt)
+    return receipt
+'''
+new = '''    log.info("charged %s", receipt)
+    return receipt
+
+
+def refund(receipt: str) -> str:
+    if not receipt.startswith("rcpt_"):
+        raise PaymentError("invalid receipt")
+    log.info("refunded %s", receipt)
+    return "refund_" + receipt[5:]
+'''
+
+[[edit]]
+path = "tests/test_payments.py"
+old = "from shop.payments import PaymentError, charge"
+new = "from shop.payments import PaymentError, charge, refund"
+
+[[edit]]
+path = "tests/test_payments.py"
+old = '''    def test_rejects_invalid_token(self):'''
+new = '''    def test_refund(self):
+        self.assertEqual(refund("rcpt_9_50"), "refund_9_50")
+
+    def test_rejects_invalid_token(self):'''

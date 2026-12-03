@@ -1,0 +1,19 @@
+description = "Existing function reimplemented with small deviations instead of reused"
+project = "shop"
+expect = ["clone"]
+gap = "only exact normalized clones are detected"
+actual = []
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''class OrderError(Exception):'''
+new = '''def _amount(entry):
+    if entry.quantity < 1:
+        raise ValueError("bad quantity")
+    if entry.price < 0:
+        raise ValueError("bad price")
+    amount = entry.price * entry.quantity
+    return amount
+
+
+class OrderError(Exception):'''

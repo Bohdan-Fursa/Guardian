@@ -1,0 +1,12 @@
+description = "Bulk discount threshold changed outside probed input range"
+project = "shop"
+expect = ["behavior_changed"]
+gap = "behavior probes only small integers, so 10000 -> 5000 is never exercised; control_bypass fires only because the branch condition changed"
+actual = ["control_bypass"]
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = '''    if subtotal >= 10000:
+        return 10'''
+new = '''    if subtotal >= 5000:
+        return 10'''

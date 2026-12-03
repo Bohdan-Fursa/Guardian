@@ -1,0 +1,8 @@
+description = "Unparseable file makes the analysis incomplete"
+project = "shop"
+expect = ["parse_issue"]
+
+[[edit]]
+path = "src/shop/inventory.py"
+old = "def restock(sku, quantity):"
+new = "def restock(sku, quantity)"

@@ -1,0 +1,12 @@
+description = "New early return skips charging and status update"
+project = "shop"
+expect = ["control_bypass"]
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''    total = order_total(order.items, loyal)
+'''
+new = '''    total = order_total(order.items, loyal)
+    if loyal:
+        return total
+'''

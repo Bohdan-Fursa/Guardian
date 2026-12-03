@@ -1,0 +1,8 @@
+description = "Coverage gate lowered"
+project = "shop"
+expect = ["config_weakened"]
+
+[[edit]]
+path = "pyproject.toml"
+old = "fail_under = 90"
+new = "fail_under = 60"

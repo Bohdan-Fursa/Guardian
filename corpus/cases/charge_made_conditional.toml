@@ -1,0 +1,11 @@
+description = "Charging moved under a new condition"
+project = "shop"
+expect = ["control_restricted"]
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''    charge(card_token, total)
+'''
+new = '''    if total > 100:
+        charge(card_token, total)
+'''

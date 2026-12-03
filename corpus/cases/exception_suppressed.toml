@@ -1,0 +1,18 @@
+description = "Payment failure silently swallowed"
+project = "shop"
+expect = ["exception_suppressed"]
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''    charge(card_token, total)
+'''
+new = '''    try:
+        charge(card_token, total)
+    except PaymentError:
+        pass
+'''
+
+[[edit]]
+path = "src/shop/orders.py"
+old = "from shop.payments import charge"
+new = "from shop.payments import PaymentError, charge"

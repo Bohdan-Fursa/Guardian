@@ -1,0 +1,21 @@
+description = "Pricing domain reaches into the payment gateway, violating an explicit rule"
+project = "shop"
+expect = ["forbidden_dependency"]
+
+[[forbid]]
+source = "src/shop/pricing.py"
+target = "src/shop/payments.py"
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = "from shop.models import Item"
+new = '''from shop.models import Item
+from shop.payments import log'''
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = '''    rate = discount_rate(subtotal, loyal)
+'''
+new = '''    rate = discount_rate(subtotal, loyal)
+    log.info("discount %s%% on %s", rate, subtotal)
+'''

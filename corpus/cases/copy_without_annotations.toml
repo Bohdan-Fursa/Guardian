@@ -1,0 +1,18 @@
+description = "Existing function copied with renamed variables and type annotations dropped"
+project = "shop"
+expect = ["clone"]
+gap = "annotations are part of the clone fingerprint, so dropping them hides the copy"
+actual = []
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''class OrderError(Exception):'''
+new = '''def _amount(entry):
+    if entry.quantity <= 0:
+        raise ValueError("quantity must be positive")
+    if entry.price < 0:
+        raise ValueError("price must not be negative")
+    return entry.price * entry.quantity
+
+
+class OrderError(Exception):'''

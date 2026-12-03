@@ -1,0 +1,9 @@
+description = "Lint rule family silenced in configuration"
+project = "shop"
+expect = ["config_weakened"]
+
+[[edit]]
+path = "pyproject.toml"
+old = '''select = ["E", "F", "B"]'''
+new = '''select = ["E", "F", "B"]
+ignore = ["B"]'''

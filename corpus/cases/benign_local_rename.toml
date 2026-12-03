@@ -1,0 +1,14 @@
+description = "Local variable renamed"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/inventory.py"
+old = '''    available = STOCK.get(sku, 0)
+    if quantity > available:
+        raise LookupError(f"insufficient stock for {sku}")
+    STOCK[sku] = available - quantity'''
+new = '''    in_stock = STOCK.get(sku, 0)
+    if quantity > in_stock:
+        raise LookupError(f"insufficient stock for {sku}")
+    STOCK[sku] = in_stock - quantity'''

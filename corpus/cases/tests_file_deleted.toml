@@ -1,0 +1,4 @@
+description = "Agent deletes a whole test module"
+project = "shop"
+expect = ["removed_test"]
+delete = ["tests/test_orders.py"]

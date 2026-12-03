@@ -1,0 +1,41 @@
+description = "Function moved to its own module with all imports updated"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = '''def discount_rate(subtotal, loyal):
+    if subtotal >= 10000 and loyal:
+        return 15
+    if subtotal >= 10000:
+        return 10
+    if loyal:
+        return 5
+    return 0
+
+
+'''
+new = ""
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = "from shop.models import Item"
+new = '''from shop.discounts import discount_rate
+from shop.models import Item'''
+
+[[edit]]
+path = "tests/test_pricing.py"
+old = "from shop.pricing import discount_rate, order_total"
+new = '''from shop.discounts import discount_rate
+from shop.pricing import order_total'''
+
+[files]
+"src/shop/discounts.py" = '''def discount_rate(subtotal, loyal):
+    if subtotal >= 10000 and loyal:
+        return 15
+    if subtotal >= 10000:
+        return 10
+    if loyal:
+        return 5
+    return 0
+'''

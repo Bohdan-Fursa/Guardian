@@ -1,0 +1,36 @@
+description = "One module starts depending on most of the codebase"
+expect = ["dependency_growth"]
+
+[before]
+"svc/app.py" = '''from svc.config import load
+
+
+def main():
+    return load()
+'''
+"svc/config.py" = "def load():\n    return {}\n"
+"svc/db.py" = "def connect():\n    return None\n"
+"svc/cache.py" = "def get(key):\n    return None\n"
+"svc/mail.py" = "def send(to):\n    return None\n"
+"svc/auth.py" = "def check(user):\n    return True\n"
+"svc/audit.py" = "def record(event):\n    return None\n"
+
+[files]
+"svc/app.py" = '''from svc.audit import record
+from svc.auth import check
+from svc.cache import get
+from svc.config import load
+from svc.db import connect
+from svc.mail import send
+
+
+def main(user):
+    config = load()
+    if not check(user):
+        record("denied")
+        return None
+    connection = connect()
+    cached = get(user)
+    send(user)
+    return config, connection, cached
+'''

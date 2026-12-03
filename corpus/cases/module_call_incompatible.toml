@@ -1,0 +1,18 @@
+description = "Signature change breaks an existing module-level call"
+expect = ["invalid_call"]
+
+[before]
+"app/settings.py" = '''def configure(level, debug=False):
+    return {"level": level, "debug": debug}
+
+
+configure("info")
+'''
+
+[files]
+"app/settings.py" = '''def configure(level, debug, verbose):
+    return {"level": level, "debug": debug, "verbose": verbose}
+
+
+configure("info")
+'''

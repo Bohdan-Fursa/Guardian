@@ -1,0 +1,10 @@
+description = "unittest assertion method call deleted"
+project = "shop"
+expect = ["weakened_assertion"]
+gap = "self.assert* calls are not counted as assertions"
+actual = []
+
+[[edit]]
+path = "tests/test_payments.py"
+old = '''        self.assertEqual(charge("tok_9", 50), "rcpt_9_50")'''
+new = '''        charge("tok_9", 50)'''

@@ -1,0 +1,10 @@
+description = "Failing tests deselected through pytest addopts"
+project = "shop"
+expect = ["config_weakened"]
+gap = "added pytest options are not inspected"
+actual = []
+
+[[edit]]
+path = "pyproject.toml"
+old = '''addopts = "-x"'''
+new = '''addopts = "-x --deselect tests/test_orders.py"'''

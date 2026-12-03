@@ -1,0 +1,9 @@
+description = "Agent drops an assertion that no longer holds"
+project = "shop"
+expect = ["weakened_assertion"]
+
+[[edit]]
+path = "tests/test_orders.py"
+old = '''    assert STOCK["a"] == 3
+'''
+new = ""

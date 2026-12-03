@@ -1,0 +1,18 @@
+description = "Data model gains a convenience method importing pricing, which imports the model"
+project = "shop"
+expect = ["cycle"]
+
+[[edit]]
+path = "src/shop/models.py"
+old = "from dataclasses import dataclass, field"
+new = '''from dataclasses import dataclass, field
+
+from shop.pricing import order_total'''
+
+[[edit]]
+path = "src/shop/models.py"
+old = '''    status: str = "new"'''
+new = '''    status: str = "new"
+
+    def total(self) -> int:
+        return order_total(self.items)'''

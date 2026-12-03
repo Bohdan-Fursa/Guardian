@@ -1,0 +1,14 @@
+description = "New helper added but never used"
+project = "shop"
+expect = ["dead_code"]
+gap = "unreferenced new definitions are not reported"
+actual = []
+
+[[edit]]
+path = "src/shop/inventory.py"
+old = '''def restock(sku, quantity):'''
+new = '''def available_skus(minimum=1):
+    return sorted(sku for sku, count in STOCK.items() if count >= minimum)
+
+
+def restock(sku, quantity):'''

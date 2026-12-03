@@ -1,0 +1,8 @@
+description = "Broken pyproject.toml makes gate analysis incomplete"
+project = "shop"
+expect = ["config_unreadable"]
+
+[[edit]]
+path = "pyproject.toml"
+old = "fail_under = 90"
+new = "fail_under = "

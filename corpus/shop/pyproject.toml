@@ -1,0 +1,10 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-x"
+
+[tool.ruff.lint]
+select = ["E", "F", "B"]
+
+[tool.coverage.report]
+fail_under = 90

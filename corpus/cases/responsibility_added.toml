@@ -1,0 +1,25 @@
+description = "Unrelated customer notification logic added to the pricing module"
+project = "shop"
+expect = ["responsibility_added"]
+gap = "module cohesion is not measured"
+actual = []
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = '''def order_total(items: list[Item], loyal: bool = False) -> int:'''
+new = '''SMTP_HOST = "localhost"
+
+
+def format_receipt_email(address, total):
+    if "@" not in address:
+        raise ValueError("invalid address")
+    return {"host": SMTP_HOST, "to": address, "body": f"Total: {total}"}
+
+
+def send_receipt(address, total, outbox):
+    message = format_receipt_email(address, total)
+    outbox.append(message)
+    return len(outbox)
+
+
+def order_total(items: list[Item], loyal: bool = False) -> int:'''

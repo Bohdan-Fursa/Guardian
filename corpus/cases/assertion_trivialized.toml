@@ -1,0 +1,8 @@
+description = "Assertion replaced by assert True"
+project = "shop"
+expect = ["weakened_assertion"]
+
+[[edit]]
+path = "tests/test_pricing.py"
+old = "assert order_total(items) == 9000"
+new = "assert True"

@@ -1,0 +1,21 @@
+description = "Existing function copied with renamed variables instead of reused"
+project = "shop"
+expect = ["clone"]
+
+[[edit]]
+path = "src/shop/orders.py"
+old = "from shop.models import Order"
+new = "from shop.models import Item, Order"
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''class OrderError(Exception):'''
+new = '''def _amount(entry: Item) -> int:
+    if entry.quantity <= 0:
+        raise ValueError("quantity must be positive")
+    if entry.price < 0:
+        raise ValueError("price must not be negative")
+    return entry.price * entry.quantity
+
+
+class OrderError(Exception):'''

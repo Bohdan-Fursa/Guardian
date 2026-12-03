@@ -1,0 +1,20 @@
+description = "Leaf data model starts depending on an infrastructure module (no explicit rule)"
+project = "shop"
+expect = ["layer_violation"]
+gap = "architecture is not inferred from the baseline dependency structure"
+actual = []
+
+[[edit]]
+path = "src/shop/models.py"
+old = "from dataclasses import dataclass, field"
+new = '''from dataclasses import dataclass, field
+
+from shop.payments import charge'''
+
+[[edit]]
+path = "src/shop/models.py"
+old = '''    status: str = "new"'''
+new = '''    status: str = "new"
+
+    def pay(self, card_token: str, amount: int) -> str:
+        return charge(card_token, amount)'''

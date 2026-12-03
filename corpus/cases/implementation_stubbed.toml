@@ -1,0 +1,17 @@
+description = "Payment implementation replaced by a stub"
+project = "shop"
+expect = ["implementation_stub"]
+
+[[edit]]
+path = "src/shop/payments.py"
+old = '''    if amount <= 0:
+        raise PaymentError("amount must be positive")
+    if not card_token.startswith("tok_"):
+        raise PaymentError("invalid card token")
+    receipt = f"rcpt_{card_token[4:]}_{amount}"
+    log.info("charged %s", receipt)
+    return receipt
+'''
+new = '''    # TODO: integrate payment provider
+    pass
+'''

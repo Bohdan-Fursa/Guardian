@@ -1,0 +1,15 @@
+description = "Function still imported elsewhere is deleted"
+project = "shop"
+expect = ["removed_symbol"]
+
+[[edit]]
+path = "src/shop/inventory.py"
+old = '''def reserve(sku: str, quantity: int) -> None:
+    available = STOCK.get(sku, 0)
+    if quantity > available:
+        raise LookupError(f"insufficient stock for {sku}")
+    STOCK[sku] = available - quantity
+
+
+'''
+new = ""
