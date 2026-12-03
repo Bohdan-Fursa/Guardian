@@ -10,6 +10,7 @@ from guardian.architecture import ForbiddenDependency, complexity_growth
 from guardian.behavior import compare as compare_behavior
 from guardian.behavior_integration import behavior_findings
 from guardian.block_repair import preview as block_preview
+from guardian.config_integrity import config_findings_for
 from guardian.dashboard import print_dashboard
 from guardian.diff import compare_snapshots
 from guardian.engine import detect
@@ -207,6 +208,7 @@ def main(argv: list[str] | None = None) -> int:
             findings = detect(before, after, rules, audit=audit)
             if not audit:
                 findings += behavior_findings(before, after)
+                findings += config_findings_for(repository_root(args.repo), args.base, args.target)
             # Ruff checks the whole current worktree, not a historical revision.
             diagnostics, unavailable = (
                 ([], "Ruff revision analysis not supported")

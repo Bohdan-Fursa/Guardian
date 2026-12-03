@@ -54,6 +54,38 @@ def _assertion_findings(before, after, excluded):
             )
 
 
+def _disabled_findings(before, after, excluded):
+    previous = {}
+    for e in before.entities:
+        previous.setdefault((e.path, e.qualified_name), []).append(e)
+    for e in after.entities:
+        key = (e.path, e.qualified_name)
+        if e.path in excluded or not e.disabled or key not in previous:
+            continue
+        if not any(p.disabled for p in previous[key]) and key in _test_counts(after, excluded):
+            yield Finding("disabled_test", "RISK", f"test disabled by skip/xfail: {key[0]}::{key[1]}")
+
+
+def _relocated(before, after, excluded, missing):
+    """Drop missing tests that reappear unchanged under another path (file rename/move)."""
+    pool = Counter(
+        (e.qualified_name, e.structural_hash)
+        for e in after.entities
+        if e.path not in excluded and e.kind.value in ("function", "method")
+    )
+    hashes = {}
+    for e in before.entities:
+        hashes.setdefault((e.path, e.qualified_name), []).append(e.structural_hash)
+    kept = Counter()
+    for (path, name), count in sorted(missing.items()):
+        for h in hashes.get((path, name), [])[:count]:
+            if pool[(name, h)] > 0:
+                pool[(name, h)] -= 1
+            else:
+                kept[(path, name)] += 1
+    return kept
+
+
 def detect(
     before: RepositorySnapshot,
     after: RepositorySnapshot,
@@ -115,13 +147,15 @@ def detect(
                     )
                 )
     excluded = {issue.path for issue in (*before.issues, *after.issues)}
-    for (path, name), count in sorted(
-        (_test_counts(before, excluded) - _test_counts(after, excluded)).items()
-    ):
+    missing = _relocated(
+        before, after, excluded, _test_counts(before, excluded) - _test_counts(after, excluded)
+    )
+    for (path, name), count in sorted(missing.items()):
         result.append(
             Finding("removed_test", "RISK", f"test definition missing: {path}::{name} ({count})")
         )
     result.extend(_assertion_findings(before, after, excluded))
+    result.extend(_disabled_findings(before, after, excluded))
     result.extend(
         Finding(*item)
         for item in regressions(before, after, excluded, set(_test_counts(before, excluded)))

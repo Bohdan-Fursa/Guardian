@@ -106,6 +106,30 @@ def assertion_counts(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int,
     return total, trivial
 
 
+DISABLING_MARKS = {"skip", "skipif", "xfail", "skipUnless", "expectedFailure"}
+
+
+def _dotted(node: ast.AST) -> str:
+    if isinstance(node, ast.Call):
+        node = node.func
+    return ast.unparse(node) if isinstance(node, (ast.Name, ast.Attribute)) else ""
+
+
+def is_disabled(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """True when a test is switched off by a marker or an unconditional skip call."""
+    if any(_dotted(d).split(".")[-1] in DISABLING_MARKS for d in node.decorator_list):
+        return True
+    for stmt in node.body:
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+            continue  # docstring
+        if isinstance(stmt, ast.Return):
+            return True
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            return _dotted(stmt.value) in ("pytest.skip", "skip", "self.skipTest")
+        return False
+    return False
+
+
 class _Collector(ast.NodeVisitor):
     def __init__(self, path: str) -> None:
         self.path = path
@@ -168,6 +192,7 @@ class _Collector(ast.NodeVisitor):
                 nesting_depth=nesting_depth,
                 assertion_count=assertions,
                 trivial_assertion_count=trivial,
+                disabled=is_disabled(node),
             )
         )
         self.scope.append((node.name, kind))

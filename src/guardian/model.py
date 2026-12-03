@@ -45,6 +45,7 @@ class Entity:
     body_nodes: int | None = None
     nesting_depth: int | None = None
     logic_nodes: int | None = None
+    disabled: bool = False
 
 
 @dataclass(frozen=True, slots=True)
