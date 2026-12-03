@@ -22,7 +22,7 @@ from guardian.mutation import benchmark
 from guardian.pdg import report as pdg_report
 from guardian.policy import load_rules
 from guardian.repair import repair
-from guardian.runner import run
+from guardian.runner import AGENTS, run
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
 
 
@@ -116,7 +116,7 @@ def main(argv: list[str] | None = None) -> int:
 
     commands.add_parser("snapshot")
     runner = commands.add_parser("run")
-    runner.add_argument("agent", choices=["codex"])
+    runner.add_argument("agent", choices=sorted(AGENTS))
     runner.add_argument("--verify", required=True)
     runner.add_argument("--timeout", type=int, default=60)
     runner.add_argument("--retries", type=int, choices=range(4), default=3)
@@ -165,7 +165,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.command == "run":
-            return run(args.repo, args.prompt, args.verify, args.timeout, retries=args.retries)
+            return run(args.repo, args.prompt, args.verify, args.timeout, retries=args.retries,
+                       agent=args.agent)
         if args.command == "pdg":
             if args.repair_preview:
                 block_preview(args.before, args.after, args.function)

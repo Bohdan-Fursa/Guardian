@@ -146,7 +146,7 @@ The agent receives evidence about its changes instead of relying exclusively on 
 - Python 3.11+
 - Git
 - Optional: Ruff and pytest
-- Codex CLI for agent integration
+- Codex CLI or Claude Code CLI for agent integration
 
 ```bash
 git clone https://github.com/Bohdan-Fursa/Guardian.git
@@ -217,7 +217,7 @@ guardian pdg before.py after.py function_name
 ### Run an AI coding agent
 
 ```bash
-guardian run codex \
+guardian run codex   # or: claude \
     --retries 3 \
     --verify "python -m pytest -q" \
     --timeout 60 \
@@ -260,7 +260,7 @@ Guardian is experimental and actively evolving.
 - No complete program-wide alias or control-flow analysis.
 - No guarantee of detecting every behavioral regression.
 - Automatic repair is deliberately limited.
-- AI agent integration currently targets Codex.
+- AI agent integration supports Codex and Claude Code.
 
 Guardian is intended to complement existing tests, linters, code review, and CI pipelines — not replace them.
 

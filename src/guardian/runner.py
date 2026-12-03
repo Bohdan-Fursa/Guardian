@@ -1,4 +1,4 @@
-"""Run Codex with bounded structural feedback and an explicit regression gate."""
+"""Run a coding agent with bounded structural feedback and an explicit regression gate."""
 
 import subprocess
 import sys
@@ -8,6 +8,13 @@ from guardian.policy import load_rules
 from guardian.repair import repair
 from guardian.repair_verify import verify
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
+
+AGENTS = {
+    'codex': lambda task: [
+        'codex', 'exec', '--sandbox', 'workspace-write', '--ephemeral', task],
+    'claude': lambda task: [
+        'claude', '-p', task, '--permission-mode', 'acceptEdits'],
+}
 
 
 def _git(root, *args):
@@ -24,7 +31,9 @@ def _findings(root, before, rules):
             if f.severity != 'INFO']
 
 
-def run(repo, prompt, verifier, timeout, *, retries=3):
+def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex'):
+    if agent not in AGENTS:
+        raise ValueError(f'Unknown agent: {agent}')
     root = repository_root(repo)
     if not prompt.strip() or timeout <= 0 or not 0 <= retries <= 3:
         raise ValueError('Expected a prompt, positive timeout and 0–3 retries')
@@ -34,19 +43,18 @@ def run(repo, prompt, verifier, timeout, *, retries=3):
     before = snapshot_revision(root, base)
     rules = load_rules(root)
     if verify(root, {}, verifier, timeout) != 0:
-        raise ValueError('Baseline verification failed; Codex was not started')
+        raise ValueError('Baseline verification failed; agent was not started')
     task = prompt
     for attempt in range(retries + 1):
         result = subprocess.run(
-            ['codex', 'exec', '--sandbox', 'workspace-write', '--ephemeral',
-             task + '\nDo not commit or modify verification tests.'],
+            AGENTS[agent](task + '\nDo not commit or modify verification tests.'),
             cwd=root, check=False,
         )
         if result.returncode:
-            print('Codex failed; changes retained for inspection')
+            print(f'{agent} failed; changes retained for inspection')
             return 2
         if _git(root, 'rev-parse', 'HEAD').decode().strip() != base:
-            raise ValueError('HEAD changed during Codex execution; review manually')
+            raise ValueError('HEAD changed during agent execution; review manually')
         status = verify(root, {}, verifier, timeout)
         if status not in (0, 1):
             raise ValueError('Verification inconclusive; changes retained for review')
