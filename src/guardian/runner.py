@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 from guardian.engine import detect
-from guardian.policy import load_policy
+from guardian.policy import POLICY, Decision, load_policy, policy_findings
 from guardian.repair import repair
 from guardian.repair_verify import verify
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
@@ -26,9 +26,17 @@ def _banner(message, color):
     print(f'\033[{color}m{message}\033[0m' if use_color else message, flush=True)
 
 
-def _findings(root, before, policy):
-    decisions = policy.decide(detect(before, snapshot_worktree(root), policy.forbid))
-    return [d for d in decisions if d.failing or d.kind == 'incomplete']
+def _policy_text(root):
+    path = root / POLICY
+    return path.read_text() if path.is_file() else None
+
+
+def _findings(root, before, policy, policy_text):
+    after = snapshot_worktree(root)
+    decisions = policy.decide(detect(before, after, policy.forbid), after)
+    # The agent is judged by the policy it started with and may never loosen it.
+    tampering = [Decision(f, 'deny') for f in policy_findings(policy_text, _policy_text(root))]
+    return [d for d in decisions if d.failing or d.kind == 'incomplete'] + tampering
 
 
 def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex'):
@@ -42,6 +50,7 @@ def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex'):
     base = _git(root, 'rev-parse', 'HEAD').decode().strip()
     before = snapshot_revision(root, base)
     policy = load_policy(root)
+    policy_text = _policy_text(root)
     if verify(root, {}, verifier, timeout) != 0:
         raise ValueError('Baseline verification failed; agent was not started')
     task = prompt
@@ -66,7 +75,7 @@ def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex'):
                 raise ValueError('Repair verification inconclusive; review manually')
             if status == 0:
                 _banner('REGRESSION NEUTRALIZED', '1;32')
-        findings = _findings(root, before, policy)
+        findings = _findings(root, before, policy, policy_text)
         report = '\n'.join(f'{d.label} — {d.finding.message}' for d in findings)
         if report:
             print(report)

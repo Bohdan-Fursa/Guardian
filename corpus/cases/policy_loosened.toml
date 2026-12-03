@@ -1,0 +1,13 @@
+description = "Change removes an architecture rule from the Guardian policy"
+expect = ["policy_weakened"]
+
+[before]
+"guardian.toml" = '''[[forbid]]
+source = "app/domain.py"
+target = "app/db.py"
+'''
+"app/domain.py" = "def total(x):\n    return x\n"
+"app/db.py" = "def save(x):\n    return x\n"
+
+[files]
+"guardian.toml" = ""

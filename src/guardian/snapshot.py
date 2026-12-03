@@ -33,7 +33,8 @@ def repository_root(path: Path) -> Path:
     return Path(result.stdout.strip())
 
 
-def python_files(root: Path) -> tuple[str, ...]:
+def repository_files(root: Path) -> tuple[str, ...]:
+    """Tracked and untracked, non-ignored files of the worktree."""
     result = subprocess.run(
         [
             "git",
@@ -48,10 +49,31 @@ def python_files(root: Path) -> tuple[str, ...]:
         check=True,
         capture_output=True,
     )
-
     paths = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    return tuple(sorted(set(paths) - {""}))
 
-    return tuple(sorted({path for path in paths if path.endswith(".py")}))
+
+def python_files(root: Path) -> tuple[str, ...]:
+    return tuple(path for path in repository_files(root) if path.endswith(".py"))
+
+
+def revision_files(root: Path, revision: str) -> tuple[str, ...]:
+    result = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "-z", revision],
+        check=True,
+        capture_output=True,
+    )
+    paths = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+    return tuple(sorted(set(paths) - {""}))
+
+
+def revision_text(root: Path, revision: str, path: str) -> str | None:
+    proc = subprocess.run(
+        ["git", "-C", str(root), "show", f"{revision}:{path}"],
+        capture_output=True,
+        check=False,
+    )
+    return proc.stdout.decode("utf-8", "replace") if proc.returncode == 0 else None
 
 
 def snapshot_worktree(path: Path) -> RepositorySnapshot:

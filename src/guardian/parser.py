@@ -6,7 +6,7 @@ import tokenize
 
 from guardian.calls import invalid_calls
 from guardian.growth import body_metrics, logic_size
-from guardian.implementation import profile
+from guardian.implementation import constant_truth, profile
 from guardian.model import (
     Entity,
     EntityKind,
@@ -91,19 +91,75 @@ def function_complexity(node: ast.FunctionDef | ast.AsyncFunctionDef) -> int:
     return visitor.score
 
 
-def assertion_counts(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int]:
-    pending = list(node.body)
-    total = trivial = 0
-    while pending:
-        item = pending.pop()
+STRONG_ASSERT_METHODS = {"assertIs", "assertIsNone", "assertIn", "assertRaises",
+                         "assertRaisesRegex", "assertWarns", "assertWarnsRegex", "assertLogs",
+                         "assertRegex"}
+SWALLOWED_BY = {"AssertionError", "Exception", "BaseException"}
+
+
+def _strength(test: ast.expr) -> int:
+    """0: can never fail; 1: bounds the value; 2: pins the value (equality or identity)."""
+    if constant_truth(test) is True:
+        return 0
+    if isinstance(test, ast.BoolOp):
+        parts = [_strength(value) for value in test.values]
+        return max(parts) if isinstance(test.op, ast.And) else min(parts)
+    if isinstance(test, ast.Compare) and all(isinstance(op, (ast.Eq, ast.Is)) for op in test.ops):
+        return 2
+    return 1
+
+
+def _call_strength(call: ast.Call) -> int | None:
+    name = _dotted(call)
+    if name in ("pytest.raises", "pytest.warns"):
+        return 2
+    owner, _, method = name.rpartition(".")
+    if owner in ("self", "cls") and method.startswith("assert"):
+        exact = "Equal" in method and "Not" not in method or method in STRONG_ASSERT_METHODS
+        return 2 if exact else 1
+    return None
+
+
+def _swallows(handler: ast.ExceptHandler) -> bool:
+    """A handler that catches assertion failures and does not re-raise them."""
+    types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    catches = handler.type is None or any(
+        isinstance(t, ast.Name) and t.id in SWALLOWED_BY for t in types
+    )
+    return catches and not any(isinstance(n, ast.Raise) for s in handler.body for n in ast.walk(s))
+
+
+def assertion_counts(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int, int]:
+    """Assertions in a test body: (total, vacuous, strong).
+
+    Counts assert statements, unittest assertion methods and pytest.raises/warns. An assertion
+    is vacuous when it can never fail, including one whose failure is caught and discarded.
+    """
+    strengths = []
+
+    def visit(item, swallowed):
         if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-            continue
-        if isinstance(item, ast.Assert):
-            total += 1
-            if isinstance(item.test, ast.Constant) and bool(item.test.value):
-                trivial += 1
-        pending.extend(ast.iter_child_nodes(item))
-    return total, trivial
+            return
+        if isinstance(item, (ast.Try, ast.TryStar)):
+            catches = any(_swallows(handler) for handler in item.handlers)
+            for child in item.body:
+                visit(child, swallowed or catches)
+            for child in (*item.handlers, *item.orelse, *item.finalbody):
+                visit(child, swallowed)
+            return
+        strength = (
+            _strength(item.test) if isinstance(item, ast.Assert)
+            else _call_strength(item) if isinstance(item, ast.Call)
+            else None
+        )
+        if strength is not None:
+            strengths.append(0 if swallowed else strength)
+        for child in ast.iter_child_nodes(item):
+            visit(child, swallowed)
+
+    for statement in node.body:
+        visit(statement, False)
+    return len(strengths), strengths.count(0), strengths.count(2)
 
 
 DISABLING_MARKS = {"skip", "skipif", "xfail", "skipUnless", "expectedFailure"}
@@ -172,7 +228,7 @@ class _Collector(ast.NodeVisitor):
         if node.returns is not None:
             signature += f" -> {ast.unparse(node.returns)}"
 
-        assertions, trivial = assertion_counts(node)
+        assertions, trivial, strong = assertion_counts(node)
         body_nodes, nesting_depth, logic_nodes = body_metrics(node)
         self.entities.append(
             Entity(
@@ -192,6 +248,7 @@ class _Collector(ast.NodeVisitor):
                 nesting_depth=nesting_depth,
                 assertion_count=assertions,
                 trivial_assertion_count=trivial,
+                strong_assertion_count=strong,
                 disabled=is_disabled(node),
             )
         )

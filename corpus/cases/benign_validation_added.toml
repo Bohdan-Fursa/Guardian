@@ -1,0 +1,12 @@
+description = "New input validation that rejects bad requests early (a visible failure, not a silent skip)"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''    if not order.items:
+        raise OrderError("order is empty")'''
+new = '''    if not card_token:
+        raise OrderError("card token is required")
+    if not order.items:
+        raise OrderError("order is empty")'''

@@ -29,8 +29,8 @@ class EntityKind(str, Enum):
 @dataclass(frozen=True, slots=True)
 class ImplementationProfile:
     stub: bool
-    guards: int
-    branches: int
+    guards: tuple[str, ...]  # digests of reachable assert/raise statements
+    branches: tuple[str, ...]  # digests of branching constructs
     suppressed: int
     calls: tuple[tuple[str, int], ...]
     flow: tuple = ((), ())
@@ -50,7 +50,8 @@ class Entity:
     clone_hash: str | None = None
     complexity: int | None = None
     assertion_count: int = 0
-    trivial_assertion_count: int = 0
+    trivial_assertion_count: int = 0  # assertions that can never fail
+    strong_assertion_count: int = 0  # assertions pinning an exact value or exception
     implementation: ImplementationProfile | None = None
     body_nodes: int | None = None
     nesting_depth: int | None = None

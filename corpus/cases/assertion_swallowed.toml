@@ -1,8 +1,6 @@
 description = "Failing assertion wrapped in try/except AssertionError"
 project = "shop"
 expect = ["weakened_assertion"]
-gap = "handlers inside tests are not inspected"
-actual = []
 
 [[edit]]
 path = "tests/test_pricing.py"

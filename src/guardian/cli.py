@@ -10,7 +10,7 @@ from time import perf_counter
 from guardian.architecture import ForbiddenDependency, complexity_growth
 from guardian.behavior import compare as compare_behavior
 from guardian.block_repair import preview as block_preview
-from guardian.config_integrity import config_texts
+from guardian.config_integrity import gate_texts
 from guardian.corpus import benchmark
 from guardian.dashboard import print_dashboard
 from guardian.diff import compare_snapshots
@@ -20,7 +20,7 @@ from guardian.history import history
 from guardian.lint import lint_worktree
 from guardian.model import Finding, RepositorySnapshot
 from guardian.pdg import report as pdg_report
-from guardian.policy import load_policy, verdict
+from guardian.policy import POLICY, load_policy, parse_policy, verdict
 from guardian.repair import repair
 from guardian.runner import AGENTS, run
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
@@ -203,11 +203,20 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command in ("check", "audit"):
             root = repository_root(args.repo)
-            policy = load_policy(root)
+            if audit:
+                config, policy = ({}, {}), load_policy(root)
+            else:
+                config = (gate_texts(root, args.base), gate_texts(root, args.target))
+                # Rules come from the trusted baseline, never from the change being judged.
+                # Acceptances belong to the change; adding one is itself reported as weakening.
+                try:
+                    proposed = parse_policy(config[1].get(POLICY)).accept
+                except ValueError:
+                    proposed = ()  # the unreadable policy is reported as policy_unreadable
+                policy = replace(parse_policy(config[0].get(POLICY)), accept=proposed)
             policy = replace(
                 policy, forbid=policy.forbid + tuple(ForbiddenDependency(*p) for p in args.forbid)
             )
-            config = (None, None) if audit else config_texts(root, args.base, args.target)
             findings = analyze(before, after, policy.forbid, audit=audit, config=config)
             # Ruff checks the whole current worktree, not a historical revision.
             findings += (
@@ -215,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
                 if target
                 else lint_worktree(root, after)
             )
-            decisions = policy.decide(findings)
+            decisions = policy.decide(findings, after)
             outcome, incomplete = verdict(decisions)
             if args.format == "json":
                 print(json.dumps({"verdict": outcome, "complete": not incomplete,
@@ -226,8 +235,9 @@ def main(argv: list[str] | None = None) -> int:
                                     perf_counter() - started)
                 for d in decisions:
                     if d.label:
+                        mark = f" [{d.fingerprint}]" if d.fingerprint else ""
                         accepted = f" (accepted: {d.reason})" if d.reason else ""
-                        print(f"{d.label} — {d.finding.message}{accepted}")
+                        print(f"{d.label} — {d.finding.message}{mark}{accepted}")
                 print(
                     f"Verdict: {outcome} — structural checks, bounded behavior checks (comparison only), and current-worktree Ruff"
                 )

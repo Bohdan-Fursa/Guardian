@@ -12,6 +12,7 @@ from guardian.engine import analyze
 from guardian.policy import CODES
 from guardian.snapshot import snapshot_sources
 
+SUFFIXES = (".py", ".toml", ".ini", ".cfg", ".yml", ".yaml")
 KEYS = {"description", "project", "before", "edit", "files", "delete", "forbid", "expect", "gap",
         "actual"}
 
@@ -27,7 +28,7 @@ def project(root: Path) -> dict[str, str]:
     return {
         path.relative_to(root).as_posix(): path.read_text()
         for path in sorted(root.rglob("*"))
-        if path.suffix in (".py", ".toml") and "__pycache__" not in path.parts
+        if path.is_file() and path.suffix in SUFFIXES and "__pycache__" not in path.parts
     }
 
 
@@ -57,7 +58,7 @@ def detected(case: dict, before: dict[str, str], after: dict[str, str]) -> list[
         snapshot_sources(before),
         snapshot_sources(after),
         rules,
-        config=(before.get("pyproject.toml"), after.get("pyproject.toml")),
+        config=(before, after),
     )
     return sorted({f.code for f in findings if CODES[f.code][0] != "info"})
 
@@ -79,7 +80,7 @@ def benchmark(corpus: Path) -> dict:
             "recall": tp / (tp + fn) if tp + fn else None,
         }
     return {
-        "scope": "synthetic corpus; structural, behavioral and configuration analyses; no Ruff",
+        "scope": "synthetic corpus; structural, behavioral, gate and policy analyses; no Ruff",
         "cases": len(rows),
         "exact_matches": sum(r["expected"] == r["detected"] for r in rows),
         "gaps": {r["name"]: r["gap"] for r in rows if r["gap"]},

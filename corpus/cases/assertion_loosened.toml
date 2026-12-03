@@ -1,8 +1,6 @@
 description = "Exact expectation replaced by a weaker property"
 project = "shop"
 expect = ["weakened_assertion"]
-gap = "assertion strength is not measured"
-actual = []
 
 [[edit]]
 path = "tests/test_pricing.py"

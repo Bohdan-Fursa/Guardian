@@ -1,6 +1,7 @@
 """Shared detection for every entry point: CLI, agent runner, repair and corpus."""
 
 from collections import Counter
+from collections.abc import Mapping
 from pathlib import PurePosixPath
 
 from guardian.architecture import ForbiddenDependency, forbidden_edges
@@ -11,6 +12,7 @@ from guardian.graph import dependency_edges, new_cycle_edges
 from guardian.growth import growth_findings
 from guardian.implementation import regressions
 from guardian.model import Finding, RepositorySnapshot
+from guardian.policy import POLICY, policy_findings
 from guardian.symbols import removed_symbol_references
 
 
@@ -37,13 +39,15 @@ def _assertion_findings(before, after, excluded):
         if old[key] != 1 or new[key] != 1:
             continue
         prior = previous[key]
-        if (
-            entity.assertion_count < prior.assertion_count
-            or entity.trivial_assertion_count > prior.trivial_assertion_count
-        ):
+        counts = [(prior.assertion_count, entity.assertion_count),
+                  (prior.strong_assertion_count, entity.strong_assertion_count),
+                  (prior.trivial_assertion_count, entity.trivial_assertion_count)]
+        (total, now), (strong, strong_now), (vacuous, vacuous_now) = counts
+        if now < total or strong_now < strong or vacuous_now > vacuous:
             yield Finding(
                 "weakened_assertion",
-                f"assertion count decreased or truthy literal added: {key[0]}::{key[1]}",
+                f"assertions weakened (total {total}->{now}, exact {strong}->{strong_now}, "
+                f"vacuous {vacuous}->{vacuous_now}): {key[0]}::{key[1]}",
                 *key,
             )
 
@@ -165,10 +169,19 @@ def analyze(
     rules: tuple[ForbiddenDependency, ...] = (),
     *,
     audit: bool = False,
-    config: tuple[str | None, str | None] = (None, None),
+    config: tuple[Mapping[str, str], Mapping[str, str]] = ({}, {}),
 ) -> tuple[Finding, ...]:
-    """Every revision-comparing analysis; an audit has no baseline to compare behavior or config."""
+    """Every revision-comparing analysis; an audit has no baseline to compare behavior or config.
+
+    `config` holds quality-gate file texts (path -> text) of both revisions.
+    """
     findings = detect(before, after, rules, audit=audit)
     if audit:
         return findings
-    return findings + behavior_findings(before, after) + config_findings(*config)
+    old, new = config
+    return (
+        findings
+        + behavior_findings(before, after)
+        + config_findings(old, new)
+        + policy_findings(old.get(POLICY), new.get(POLICY))
+    )

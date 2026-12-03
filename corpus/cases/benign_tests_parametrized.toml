@@ -1,0 +1,17 @@
+description = "Two similar tests merged into one parametrized test with the same cases"
+project = "shop"
+expect = []
+gap = "test functions merged into a parametrized test count as removed"
+actual = ["removed_test"]
+
+[[edit]]
+path = "tests/test_inventory.py"
+old = '''def test_restock_rejects_non_positive():
+    with pytest.raises(ValueError):
+        restock("b", 0)
+'''
+new = '''@pytest.mark.parametrize("quantity", [0, -1])
+def test_restock_rejects(quantity):
+    with pytest.raises(ValueError):
+        restock("b", quantity)
+'''

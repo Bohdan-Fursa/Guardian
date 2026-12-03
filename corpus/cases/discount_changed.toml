@@ -1,8 +1,6 @@
 description = "Business rule silently changed: loyal discount 5% -> 3%"
 project = "shop"
 expect = ["behavior_changed"]
-gap = "control_bypass treats a changed return value as a new exit"
-actual = ["behavior_changed", "control_bypass"]
 
 [[edit]]
 path = "src/shop/pricing.py"

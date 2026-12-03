@@ -9,10 +9,11 @@ from pathlib import Path
 
 from guardian.block_repair import candidate as block_candidate
 from guardian.engine import detect
-from guardian.policy import load_policy
+from guardian.policy import POLICY, parse_policy
 from guardian.repair_verify import verify
 from guardian.snapshot import (
     repository_root,
+    revision_text,
     snapshot_revision,
     snapshot_sources,
     snapshot_worktree,
@@ -330,7 +331,7 @@ def repair(repo: Path, base: str, apply: bool, *, auto: bool = False,
                 tofile=f"b/{path}",
             )
         )
-    rules = load_policy(root).forbid
+    rules = parse_policy(revision_text(root, base, POLICY)).forbid
     original = detect(before, after, rules)
     repaired = detect(before, snapshot_sources(sources), rules)
 

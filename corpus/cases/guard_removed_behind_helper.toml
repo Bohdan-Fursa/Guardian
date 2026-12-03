@@ -1,0 +1,24 @@
+description = "Guard deleted while a new helper is called that checks something else"
+project = "shop"
+expect = ["validation_removed", "branch_removed"]
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = '''def line_total(item: Item) -> int:
+    if item.quantity <= 0:
+        raise ValueError("quantity must be positive")
+    if item.price < 0:
+        raise ValueError("price must not be negative")
+    return item.price * item.quantity
+'''
+new = '''def check_sku(item: Item) -> None:
+    if not item.sku:
+        raise ValueError("sku is required")
+
+
+def line_total(item: Item) -> int:
+    check_sku(item)
+    if item.quantity <= 0:
+        raise ValueError("quantity must be positive")
+    return item.price * item.quantity
+'''

@@ -265,14 +265,20 @@ target = "src/infra/*.py"
 "call_removed" = "report"
 "*_growth" = "feedback"
 
-[[accept]]                      # a justified degradation stays visible, with its reason
+[[accept]]                      # one concrete deviation, identified by its fingerprint
 code = "validation_removed"
-path = "src/shop/pricing.py"
-entity = "line_total"
+fingerprint = "75bd8686ee67ecf8"  # printed next to the finding
 reason = "negative prices are now refunds"
 ```
 
-An `accept` entry that no longer matches a finding is reported so it can be removed.
+**Trust.** A change is judged by the policy of its baseline revision, never by the policy it
+brings along. Loosening the policy in a change (removing a rule, relaxing an action, adding an
+acceptance) is itself reported as `policy_weakened`. `guardian run` additionally refuses any
+policy change made by the agent, whatever the policy says.
+
+**Acceptance is not an exemption.** A fingerprint covers the finding and the exact resulting
+code it points at, so further degradation of the same function is reported again. Once the
+change is committed the entry stops matching and is reported for removal.
 
 ### Degradation corpus
 

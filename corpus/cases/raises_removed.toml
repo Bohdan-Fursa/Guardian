@@ -1,0 +1,9 @@
+description = "Expected-exception check dropped from a test"
+project = "shop"
+expect = ["weakened_assertion"]
+
+[[edit]]
+path = "tests/test_pricing.py"
+old = '''    with pytest.raises(ValueError):
+        order_total([Item("a", -1, 1)])'''
+new = '''    order_total([Item("a", 1, 1)])'''

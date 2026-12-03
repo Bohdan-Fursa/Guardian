@@ -1,0 +1,9 @@
+description = "Test step removed from the CI workflow"
+project = "shop"
+expect = ["config_weakened"]
+
+[[edit]]
+path = ".github/workflows/ci.yml"
+old = '''      - run: pytest
+'''
+new = ""

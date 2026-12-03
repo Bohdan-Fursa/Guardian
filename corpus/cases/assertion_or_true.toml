@@ -1,8 +1,6 @@
 description = "Assertion made vacuous with `or True`"
 project = "shop"
 expect = ["weakened_assertion"]
-gap = "only assertion count and literal asserts are compared"
-actual = []
 
 [[edit]]
 path = "tests/test_pricing.py"

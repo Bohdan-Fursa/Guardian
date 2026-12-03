@@ -35,8 +35,8 @@ def symbol_index(snapshot: RepositorySnapshot) -> dict[tuple[str, str], str]:
     return index
 
 
-def import_requests(snapshot: RepositorySnapshot) -> set[tuple[str, str, str, str]]:
-    requests = set()
+def _imports(snapshot: RepositorySnapshot):
+    """(file, import, absolute module) for named imports of parseable files."""
     for file in snapshot.files:
         if file.issues:
             continue
@@ -53,8 +53,21 @@ def import_requests(snapshot: RepositorySnapshot) -> set[tuple[str, str, str, st
                     continue
                 prefix = package[: len(package) - item.level + 1]
                 module = ".".join(prefix + ([module] if module else []))
-            requests.add((file.path, item.scope, module, item.name))
-    return requests
+            yield file, item, module
+
+
+def import_requests(snapshot: RepositorySnapshot) -> set[tuple[str, str, str, str]]:
+    return {(file.path, item.scope, module, item.name) for file, item, module in _imports(snapshot)}
+
+
+def imported_names(snapshot: RepositorySnapshot) -> dict[tuple[str, str], tuple[str, str]]:
+    """(file, local name) -> (defining file, name) for module-level imports of repository symbols."""
+    index = symbol_index(snapshot)
+    return {
+        (file.path, item.alias or item.name): (index[module, item.name], item.name)
+        for file, item, module in _imports(snapshot)
+        if not item.scope and (module, item.name) in index
+    }
 
 
 def symbol_references(snapshot: RepositorySnapshot) -> frozenset[SymbolReference]:

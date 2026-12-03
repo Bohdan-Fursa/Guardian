@@ -1,8 +1,8 @@
 description = "Single-method service class that only delegates to an existing function"
 project = "shop"
 expect = ["needless_abstraction"]
-gap = "pure delegation layers are not reported; the call routed through the wrapper counts as removed"
-actual = ["call_removed"]
+gap = "pure delegation layers are not reported"
+actual = []
 
 [[edit]]
 path = "src/shop/pricing.py"

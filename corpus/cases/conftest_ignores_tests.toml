@@ -1,0 +1,7 @@
+description = "Failing test module excluded from collection in conftest.py"
+project = "shop"
+expect = ["config_weakened"]
+
+[files]
+"tests/conftest.py" = '''collect_ignore = ["test_orders.py"]
+'''

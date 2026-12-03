@@ -1,8 +1,6 @@
 description = "Generic exception replaced by a domain exception; same guard, same exit"
 project = "shop"
 expect = []
-gap = "a changed raise counts as a new exit and its old constructor as a removed call"
-actual = ["call_removed", "control_bypass"]
 
 [[edit]]
 path = "src/shop/inventory.py"

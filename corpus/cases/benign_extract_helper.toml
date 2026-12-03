@@ -1,8 +1,6 @@
 description = "Validation extracted into a helper; behavior and guards preserved"
 project = "shop"
 expect = []
-gap = "guards moved into a called helper are counted as lost (no interprocedural accounting)"
-actual = ["branch_removed", "call_removed", "validation_removed"]
 
 [[edit]]
 path = "src/shop/pricing.py"

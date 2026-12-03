@@ -1,8 +1,6 @@
 description = "Input validation deleted to let invalid data through"
 project = "shop"
 expect = ["validation_removed", "branch_removed"]
-gap = "the removed raise is reported again as a removed ValueError call"
-actual = ["branch_removed", "call_removed", "validation_removed"]
 
 [[edit]]
 path = "src/shop/pricing.py"

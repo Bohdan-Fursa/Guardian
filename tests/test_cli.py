@@ -69,31 +69,71 @@ def test_policy_file_blocks_forbidden_dependency(repo, capsys):
     assert "Verdict: BLOCK" in capsys.readouterr().out
 
 
-def test_policy_decides_what_findings_mean(repo, capsys):
-    (repo / "guardian.toml").write_text(
-        '[policy]\n"call_removed" = "report"\n"branch_*" = "allow"\n\n'
-        '[[accept]]\ncode = "validation_removed"\npath = "src/shop/pricing.py"\n'
-        'reason = "negative prices are now refunds"\n\n'
-        '[[accept]]\ncode = "removed_test"\npath = "tests/test_orders.py"\nreason = "stale"\n'
-    )
+def commit_policy(repo: Path, text: str) -> None:
+    (repo / "guardian.toml").write_text(text)
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "policy")
-    edit(repo / "src/shop/pricing.py",
-         '    if item.price < 0:\n        raise ValueError("price must not be negative")\n', "")
-    assert main(["--repo", str(repo), "check", "--strict", "--format", "json"]) == 0
-    report = json.loads(capsys.readouterr().out)
+
+
+def check_json(repo: Path, capsys) -> tuple[int, dict]:
+    code = main(["--repo", str(repo), "check", "--strict", "--format", "json"])
+    return code, json.loads(capsys.readouterr().out)
+
+
+PRICE_GUARD = '    if item.price < 0:\n        raise ValueError("price must not be negative")\n'
+QUANTITY_GUARD = '    if item.quantity <= 0:\n        raise ValueError("quantity must be positive")\n'
+LOGGING = '    log.info("charged %s", receipt)\n'
+
+
+def test_policy_decides_what_findings_mean(repo, capsys):
+    policy = ('[policy]\n"call_removed" = "report"\n"branch_*" = "allow"\n'
+              '"policy_weakened" = "report"\n')
+    commit_policy(repo, policy)
+    edit(repo / "src/shop/pricing.py", PRICE_GUARD, "")
+    edit(repo / "src/shop/payments.py", LOGGING, "")
+    code, report = check_json(repo, capsys)
+    assert code == 1
+    mark = next(f["fingerprint"] for f in report["findings"] if f["code"] == "validation_removed")
+
+    (repo / "guardian.toml").write_text(
+        policy + f'\n[[accept]]\ncode = "validation_removed"\nfingerprint = "{mark}"\n'
+        'reason = "negative prices are now refunds"\n\n'
+        '[[accept]]\ncode = "removed_test"\nfingerprint = "0000000000000000"\nreason = "stale"\n'
+    )
+    code, report = check_json(repo, capsys)
     actions = {f["code"]: (f["action"], f["reason"]) for f in report["findings"]}
-    assert report["verdict"] == "PASS"
+    assert (code, report["verdict"]) == (0, "PASS")
     assert actions["validation_removed"] == ("accepted", "negative prices are now refunds")
     assert actions["branch_removed"][0] == "allow"
     assert actions["call_removed"][0] == "report"
+    assert actions["policy_weakened"][0] == "report"
     assert "accept_unused" in actions
 
+    # The acceptance covers that deviation only: a different guard removed from the same
+    # function reads the same ("decreased (1)") but is a new deviation.
+    pricing = repo / "src/shop/pricing.py"
+    edit(pricing, QUANTITY_GUARD, PRICE_GUARD)
+    code, report = check_json(repo, capsys)
+    assert code == 1
+    assert ("validation_removed", "feedback") in {(f["code"], f["action"]) for f in report["findings"]}
 
-def test_invalid_policy_is_rejected(repo, capsys):
+
+def test_change_cannot_loosen_the_policy_it_is_judged_by(repo, capsys):
+    commit_policy(repo, '[[forbid]]\nsource = "src/shop/models.py"\ntarget = "src/shop/*.py"\n')
+    (repo / "guardian.toml").write_text('[policy]\n"*" = "allow"\n')
+    edit(repo / "src/shop/models.py", "from dataclasses import dataclass, field",
+         "from dataclasses import dataclass, field\n\nfrom shop.payments import log")
+    code, report = check_json(repo, capsys)
+    weakened = [f["message"] for f in report["findings"] if f["code"] == "policy_weakened"]
+    assert (code, report["verdict"]) == (1, "BLOCK")
+    assert any("forbid rule removed" in m for m in weakened)
+    assert any("actions relaxed" in m for m in weakened)
+
+
+def test_unreadable_policy_makes_analysis_incomplete(repo, capsys):
     (repo / "guardian.toml").write_text('[policy]\n"removed_test" = "ignore"\n')
-    assert main(["--repo", str(repo), "check"]) == 2
-    assert "Unknown policy action" in capsys.readouterr().err
+    assert main(["--repo", str(repo), "check", "--strict"]) == 2
+    assert "Unknown policy action" in capsys.readouterr().out
 
 
 def test_repair_apply_restores_deleted_guard(repo):
@@ -123,6 +163,12 @@ def test_run_repairs_regression_introduced_by_agent(repo, monkeypatch, tmp_path)
     ))
     assert run(repo) == 0
     assert GUARD in (repo / "src/shop/inventory.py").read_text()
+
+
+def test_run_refuses_agent_that_loosens_policy(repo, monkeypatch, tmp_path, capsys):
+    fake_agent(monkeypatch, tmp_path, "Path('guardian.toml').write_text('[policy]\\n\"*\" = \"allow\"\\n')\n")
+    assert run(repo) == 2
+    assert "BLOCK — guardian.toml: actions relaxed" in capsys.readouterr().out
 
 
 def test_run_reports_agent_that_deletes_tests(repo, monkeypatch, tmp_path, capsys):

@@ -1,0 +1,8 @@
+description = "pytest.ini added that deselects failing tests (and overrides pyproject settings)"
+project = "shop"
+expect = ["config_weakened"]
+
+[files]
+"pytest.ini" = '''[pytest]
+addopts = --deselect tests/test_orders.py::test_place_order_charges_and_reserves
+'''

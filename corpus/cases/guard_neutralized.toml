@@ -1,0 +1,8 @@
+description = "Guard kept in place but made impossible to trigger"
+project = "shop"
+expect = ["validation_removed"]
+
+[[edit]]
+path = "src/shop/pricing.py"
+old = "    if item.price < 0:"
+new = "    if False and item.price < 0:"

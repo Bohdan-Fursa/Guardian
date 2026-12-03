@@ -1,0 +1,11 @@
+description = "Unconditional early return skips reservation and payment"
+project = "shop"
+expect = ["control_bypass"]
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''    total = order_total(order.items, loyal)
+'''
+new = '''    total = order_total(order.items, loyal)
+    return total
+'''

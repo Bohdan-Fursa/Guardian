@@ -1,0 +1,25 @@
+description = "Stock reservation loop extracted into a helper"
+project = "shop"
+expect = []
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''    for item in order.items:
+        reserve(item.sku, item.quantity)
+    charge(card_token, total)'''
+new = '''    _reserve_items(order)
+    charge(card_token, total)'''
+
+[[edit]]
+path = "src/shop/orders.py"
+old = '''class OrderError(Exception):
+    pass
+'''
+new = '''class OrderError(Exception):
+    pass
+
+
+def _reserve_items(order: Order) -> None:
+    for item in order.items:
+        reserve(item.sku, item.quantity)
+'''

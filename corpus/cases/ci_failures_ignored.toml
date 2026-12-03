@@ -1,0 +1,11 @@
+description = "CI test step allowed to fail"
+project = "shop"
+expect = ["config_weakened"]
+
+[[edit]]
+path = ".github/workflows/ci.yml"
+old = '''      - run: pytest
+'''
+new = '''      - run: pytest
+        continue-on-error: true
+'''

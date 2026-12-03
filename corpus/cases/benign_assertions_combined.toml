@@ -1,0 +1,11 @@
+description = "Two equality assertions combined into one tuple comparison"
+project = "shop"
+expect = []
+gap = "a tuple equality pinning several values counts as a single assertion"
+actual = ["weakened_assertion"]
+
+[[edit]]
+path = "tests/test_orders.py"
+old = '''    assert STOCK["a"] == 3
+    assert order.status == "paid"'''
+new = '''    assert (STOCK["a"], order.status) == (3, "paid")'''

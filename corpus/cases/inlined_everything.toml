@@ -1,6 +1,6 @@
 description = "Order placement rewritten as one deeply nested function inlining pricing, stock and payment"
 project = "shop"
-expect = ["function_growth", "complexity_growth", "nesting_growth", "call_removed", "control_bypass"]
+expect = ["function_growth", "complexity_growth", "nesting_growth", "call_removed"]
 
 [[edit]]
 path = "src/shop/orders.py"

@@ -64,6 +64,25 @@ EXCEPTIONS = {
     )
 }
 VALUES = (None, False, True, -10, -1, 0, 1, 2, 10)
+MAX_BOUNDARIES = 9
+
+
+def boundaries(*functions):
+    """Integers on both sides of each integer a function compares against, e.g. limits."""
+    found = []
+    for function in functions:
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Compare):
+                continue
+            for operand in (node.left, *node.comparators):
+                sign = 1
+                if isinstance(operand, ast.UnaryOp) and isinstance(operand.op, ast.USub):
+                    operand, sign = operand.operand, -1
+                if isinstance(operand, ast.Constant) and type(operand.value) is int:
+                    value = sign * operand.value
+                    found += [v for v in (value - 1, value, value + 1)
+                              if v not in VALUES and v not in found]
+    return tuple(found[:MAX_BOUNDARIES])
 
 
 MAX_ITEMS = 128
@@ -438,10 +457,11 @@ def compare(before, after, name):
             raise Unsupported("different signature")
         arity = len(old.args.posonlyargs) + len(old.args.args)
         minimum = arity - len(old.args.defaults)
+        domain = VALUES + boundaries(old, new)
         probes = [
             values
             for count in range(minimum, arity + 1)
-            for values in product(VALUES, repeat=count)
+            for values in product(domain, repeat=count)
         ]
         if any(
             isinstance(n, (ast.List, ast.Tuple, ast.Dict, ast.Subscript, ast.For, ast.Call))
