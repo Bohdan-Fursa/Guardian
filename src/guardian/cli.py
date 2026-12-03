@@ -10,17 +10,17 @@ from time import perf_counter
 from guardian.architecture import ForbiddenDependency, complexity_growth
 from guardian.behavior import compare as compare_behavior
 from guardian.block_repair import preview as block_preview
-from guardian.config_integrity import gate_texts
 from guardian.corpus import benchmark
 from guardian.dashboard import print_dashboard
 from guardian.diff import compare_snapshots
 from guardian.engine import analyze
+from guardian.evaluation import evaluate
 from guardian.graph import dependency_edges
 from guardian.history import history
 from guardian.lint import lint_worktree
-from guardian.model import Finding, RepositorySnapshot
+from guardian.model import RepositorySnapshot
 from guardian.pdg import report as pdg_report
-from guardian.policy import POLICY, load_policy, parse_policy, verdict
+from guardian.policy import load_policy, verdict
 from guardian.repair import repair
 from guardian.runner import AGENTS, run
 from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
@@ -120,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
     runner.add_argument("--verify", required=True)
     runner.add_argument("--timeout", type=int, default=60)
     runner.add_argument("--retries", type=int, choices=range(4), default=3)
+    runner.add_argument("--agent-timeout", type=int, default=1800,
+                        help="Seconds one agent attempt may take")
     runner.add_argument("prompt")
     pdg = commands.add_parser("pdg")
     pdg.add_argument("before", type=Path)
@@ -167,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "run":
             return run(args.repo, args.prompt, args.verify, args.timeout, retries=args.retries,
-                       agent=args.agent)
+                       agent=args.agent, agent_timeout=args.agent_timeout)
         if args.command == "pdg":
             if args.repair_preview:
                 block_preview(args.before, args.after, args.function)
@@ -196,35 +198,22 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         audit = args.command == "audit"
-        before = RepositorySnapshot(files=()) if audit else snapshot_revision(args.repo, args.base)
-        target = None if audit else args.target
-
-        after = snapshot_revision(args.repo, target) if target else snapshot_worktree(args.repo)
+        forbid = tuple(ForbiddenDependency(*pair) for pair in getattr(args, "forbid", []))
+        root = repository_root(args.repo)
+        if audit:
+            before, after = RepositorySnapshot(files=()), snapshot_worktree(args.repo)
+            policy = load_policy(root)
+            policy = replace(policy, forbid=policy.forbid + forbid)
+            findings = analyze(before, after, policy.forbid, audit=True) + lint_worktree(root, after)
+            decisions = policy.decide(findings, after)
+        elif args.command == "check":
+            before, after, policy, decisions = evaluate(root, args.base, args.target, forbid=forbid)
+        else:
+            before = snapshot_revision(args.repo, args.base)
+            after = (snapshot_revision(args.repo, args.target) if args.target
+                     else snapshot_worktree(args.repo))
 
         if args.command in ("check", "audit"):
-            root = repository_root(args.repo)
-            if audit:
-                config, policy = ({}, {}), load_policy(root)
-            else:
-                config = (gate_texts(root, args.base), gate_texts(root, args.target))
-                # Rules come from the trusted baseline, never from the change being judged.
-                # Acceptances belong to the change; adding one is itself reported as weakening.
-                try:
-                    proposed = parse_policy(config[1].get(POLICY)).accept
-                except ValueError:
-                    proposed = ()  # the unreadable policy is reported as policy_unreadable
-                policy = replace(parse_policy(config[0].get(POLICY)), accept=proposed)
-            policy = replace(
-                policy, forbid=policy.forbid + tuple(ForbiddenDependency(*p) for p in args.forbid)
-            )
-            findings = analyze(before, after, policy.forbid, audit=audit, config=config)
-            # Ruff checks the whole current worktree, not a historical revision.
-            findings += (
-                (Finding("lint_unavailable", "Ruff revision analysis not supported"),)
-                if target
-                else lint_worktree(root, after)
-            )
-            decisions = policy.decide(findings, after)
             outcome, incomplete = verdict(decisions)
             if args.format == "json":
                 print(json.dumps({"verdict": outcome, "complete": not incomplete,

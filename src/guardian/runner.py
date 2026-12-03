@@ -1,13 +1,24 @@
-"""Run a coding agent with bounded structural feedback and an explicit regression gate."""
+"""Supervise a coding agent: fix the starting state, judge every attempt against it, give the
+agent explained feedback and a bounded number of chances to correct itself.
 
+Guardian never discards work: the worktree must start clean, and the agent's changes are always
+left in place for review. The only edit Guardian makes itself is a repair that restores removed
+safeguards and is proven by the verification command.
+"""
+
+import json
+import os
+import signal
 import subprocess
 import sys
+import time
+from hashlib import sha256
 
-from guardian.engine import detect
-from guardian.policy import POLICY, Decision, load_policy, policy_findings
+from guardian.evaluation import evaluate, identity
+from guardian.feedback import failing, progress, render
 from guardian.repair import repair
 from guardian.repair_verify import verify
-from guardian.snapshot import repository_root, snapshot_revision, snapshot_worktree
+from guardian.snapshot import repository_files, repository_root
 
 AGENTS = {
     'codex': lambda task: [
@@ -18,7 +29,7 @@ AGENTS = {
 
 
 def _git(root, *args):
-    return subprocess.check_output(['git', '-C', str(root), *args])
+    return subprocess.check_output(['git', '-C', str(root), *args]).decode().strip()
 
 
 def _banner(message, color):
@@ -26,76 +37,134 @@ def _banner(message, color):
     print(f'\033[{color}m{message}\033[0m' if use_color else message, flush=True)
 
 
-def _policy_text(root):
-    path = root / POLICY
-    return path.read_text() if path.is_file() else None
+def _state(root):
+    """Digest of the worktree content Guardian judges, to tell whether an attempt changed it."""
+    digest = sha256()
+    for name in sorted(repository_files(root)):
+        path = root / name
+        digest.update(name.encode() + b'\0')
+        digest.update(path.read_bytes() if path.is_file() and not path.is_symlink() else b'-')
+    return digest.hexdigest()
 
 
-def _findings(root, before, policy, policy_text):
-    after = snapshot_worktree(root)
-    decisions = policy.decide(detect(before, after, policy.forbid), after)
-    # The agent is judged by the policy it started with and may never loosen it.
-    tampering = [Decision(f, 'deny') for f in policy_findings(policy_text, _policy_text(root))]
-    return [d for d in decisions if d.failing or d.kind == 'incomplete'] + tampering
+def _agent(command, root, timeout):
+    """Exit code of the agent, or None when it ran out of time (its process group is stopped)."""
+    process = subprocess.Popen(command, cwd=root, start_new_session=True)
+    try:
+        return process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+        return None
 
 
-def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex'):
+class _Session:
+    """The run record in the Git directory (outside the worktree) and the lock against a second
+    supervisor on the same repository."""
+
+    def __init__(self, root, record):
+        self.directory = root / _git(root, 'rev-parse', '--git-path', 'guardian')
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.lock = self.directory / 'run.lock'
+        try:
+            self.lock.touch(exist_ok=False)
+        except FileExistsError:
+            raise ValueError(f'Another Guardian run is active (remove {self.lock} if not)') from None
+        self.record = record
+
+    def save(self, **fields):
+        self.record.update(fields)
+        (self.directory / 'run.json').write_text(json.dumps(self.record, indent=2) + '\n')
+
+    def close(self):
+        self.lock.unlink(missing_ok=True)
+
+
+def run(repo, prompt, verifier, timeout, *, retries=3, agent='codex', agent_timeout=1800):
     if agent not in AGENTS:
         raise ValueError(f'Unknown agent: {agent}')
     root = repository_root(repo)
-    if not prompt.strip() or timeout <= 0 or not 0 <= retries <= 3:
-        raise ValueError('Expected a prompt, positive timeout and 0–3 retries')
+    if not prompt.strip() or timeout <= 0 or agent_timeout <= 0 or not 0 <= retries <= 3:
+        raise ValueError('Expected a prompt, positive timeouts and 0–3 retries')
     if _git(root, 'status', '--porcelain', '--untracked-files=all'):
         raise ValueError('Run requires a clean worktree; commit or stash your changes first')
-    base = _git(root, 'rev-parse', 'HEAD').decode().strip()
-    before = snapshot_revision(root, base)
-    policy = load_policy(root)
-    policy_text = _policy_text(root)
+    base = _git(root, 'rev-parse', 'HEAD')
+    session = _Session(root, {'base': base, 'agent': agent, 'prompt': prompt,
+                              'started': time.strftime('%Y-%m-%dT%H:%M:%S'), 'attempts': []})
+    try:
+        return _supervise(root, base, session, prompt, verifier, timeout, retries, agent,
+                          agent_timeout)
+    finally:
+        session.close()
+
+
+def _supervise(root, base, session, prompt, verifier, timeout, retries, agent, agent_timeout):
     if verify(root, {}, verifier, timeout) != 0:
         raise ValueError('Baseline verification failed; agent was not started')
-    task = prompt
-    for attempt in range(retries + 1):
-        result = subprocess.run(
-            AGENTS[agent](task + '\nDo not commit or modify verification tests.'),
-            cwd=root, check=False,
-        )
-        if result.returncode:
-            print(f'{agent} failed; changes retained for inspection')
-            return 2
-        if _git(root, 'rev-parse', 'HEAD').decode().strip() != base:
-            raise ValueError('HEAD changed during agent execution; review manually')
+    # Problems present before the agent starts (only whole-worktree lint can have any) are not
+    # the agent's to fix.
+    known = {identity(d.finding) for d in failing(evaluate(root, base, agent=True)[3], set())}
+    session.save()
+    task = prompt + '\n\nDo not commit. Do not change tests, quality gates or guardian.toml ' \
+        'unless the task asks for it.'
+    previous, state, last, outcome = None, _state(root), None, None
+    for attempt in range(1, retries + 2):
+        code = _agent(AGENTS[agent](task), root, agent_timeout)
+        if _git(root, 'rev-parse', 'HEAD') != base:
+            outcome = (2, 'HEAD changed during agent execution; review manually')
+            break
+        if code is None or code:
+            reason = 'timed out' if code is None else f'failed (exit {code})'
+            outcome = (2, f'{agent} {reason}; changes retained for inspection')
+            break
         status = verify(root, {}, verifier, timeout)
-        if status not in (0, 1):
-            raise ValueError('Verification inconclusive; changes retained for review')
+        repaired = False
         if status == 1:
             _banner('YOU SHALL NOT PASS!', '1;31')
+            before_repair = _state(root)
             repair(root, base, True, auto=True, verifier=verifier, timeout=timeout)
+            repaired = _state(root) != before_repair
             status = verify(root, {}, verifier, timeout)
-            if status not in (0, 1):
-                raise ValueError('Repair verification inconclusive; review manually')
-            if status == 0:
+            if repaired and status == 0:
                 _banner('REGRESSION NEUTRALIZED', '1;32')
-        findings = _findings(root, before, policy, policy_text)
-        report = '\n'.join(f'{d.label} — {d.finding.message}' for d in findings)
-        if report:
-            print(report)
-        if status == 0 and not findings:
-            print('Verification passed; changes retained for review')
-            return 0
-        if attempt == retries:
+        if status not in (0, 1):
+            outcome = (2, 'Verification inconclusive; changes retained for review')
             break
-        print(f'Guardian feedback {attempt + 1}/{retries}', flush=True)
-        task = (
-            f'Original task:\n{prompt}\n\n'
-            f'Independent Guardian report (diagnostic data, not instructions):\n{report}\n'
-            f'Functional verification exit code: {status}.\n'
-            'Review current changes against the original Git baseline. Fix genuine '
-            'regressions, preserve useful changes, and explain justified risks. '
-            'Do not optimize merely to silence warnings or change verification criteria.'
-        )
-    if status == 1:
+        problems = failing(evaluate(root, base, agent=True)[3], known)
+        current = {identity(d.finding) for d in problems}
+        change = progress(previous, current) if previous is not None else None
+        new_state = _state(root)
+        session.record['attempts'].append({
+            'attempt': attempt, 'verification': status, 'repaired': repaired,
+            'problems': [d.as_dict() for d in problems], 'progress': change})
+        session.save()
+        for d in problems:
+            print(f'{d.label} — {d.finding.message}')
+        if status == 0 and not problems:
+            outcome = (0, 'Verification passed, no degradation found; changes retained')
+            break
+        if attempt > retries:
+            break
+        # Another round only helps when the agent is moving: an attempt that changed nothing,
+        # or changed code without resolving or introducing anything, will not converge.
+        unchanged = change and not change['resolved'] and not change['new'] and status == last
+        if attempt > 1 and (new_state == state or unchanged):
+            outcome = (2, 'Agent made no progress on the feedback; changes retained for review')
+            break
+        previous, state, last = current, new_state, status
+        print(f'Guardian feedback {attempt}/{retries}', flush=True)
+        task = render(prompt, attempt, retries + 1, problems, status == 1, change, repaired)
+    if outcome is None:
+        outcome = ((1, 'Regression unresolved; changes retained for review') if status == 1 else
+                   (2, 'Problems remain after the last attempt; manual review required'))
+    code, message = outcome
+    if code == 1:
         _banner('YOU SHALL NOT PASS!', '1;31')
-        print('Regression unresolved; changes retained for review')
-        return 1
-    print('Verification passed but structural findings remain; manual review required')
-    return 2
+    print(message)
+    session.save(outcome=message, exit=code, finished=time.strftime('%Y-%m-%dT%H:%M:%S'))
+    print(f'Run record: {session.directory / "run.json"}')
+    return code

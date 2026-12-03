@@ -144,23 +144,39 @@ def test_repair_apply_restores_deleted_guard(repo):
     assert main(["--repo", str(repo), "check", "--strict"]) == 0
 
 
-def fake_agent(monkeypatch, tmp_path: Path, body: str) -> None:
-    """Register an agent that applies a scripted change to the repository it runs in."""
+def fake_agent(monkeypatch, tmp_path: Path, *steps: str) -> Path:
+    """Register an agent that applies the next scripted change on each attempt and records the
+    prompt it received; returns the prompt log."""
+    log = tmp_path / "prompts.json"
+    log.write_text("[]")
     script = tmp_path / "agent.py"
-    script.write_text("from pathlib import Path\n" + body)
-    monkeypatch.setitem(runner.AGENTS, "fake", lambda task: [sys.executable, str(script)])
+    script.write_text(
+        "import json, sys\nfrom pathlib import Path\n"
+        f"log = Path({str(log)!r})\nprompts = json.loads(log.read_text()) + [sys.argv[1]]\n"
+        "log.write_text(json.dumps(prompts))\n"
+        f"steps = {list(steps)!r}\nexec(steps[min(len(prompts), len(steps)) - 1])\n"
+    )
+    monkeypatch.setitem(runner.AGENTS, "fake", lambda task: [sys.executable, str(script), task])
+    return log
 
 
-def run(repo: Path) -> int:
+def run(repo: Path, *options: str) -> int:
     verify = f"{sys.executable} -m pytest -q -p no:cacheprovider"
-    return main(["--repo", str(repo), "run", "fake", "--retries", "0", "--verify", verify, "task"])
+    return main(["--repo", str(repo), "run", "fake", "--retries", "0", *options,
+                 "--verify", verify, "task"])
+
+
+def record(repo: Path) -> dict:
+    return json.loads((repo / ".git/guardian/run.json").read_text())
+
+
+DROP_LOGGING = f"p = Path('src/shop/payments.py'); p.write_text(p.read_text().replace({LOGGING!r}, ''))\n"
+RESTORE_LOGGING = "subprocess.run(['git', 'checkout', 'src/shop/payments.py'], check=True)\n"
 
 
 def test_run_repairs_regression_introduced_by_agent(repo, monkeypatch, tmp_path):
-    fake_agent(monkeypatch, tmp_path, (
-        "path = Path('src/shop/inventory.py')\n"
-        f"path.write_text(path.read_text().replace({GUARD!r}, ''))\n"
-    ))
+    fake_agent(monkeypatch, tmp_path,
+               f"p = Path('src/shop/inventory.py'); p.write_text(p.read_text().replace({GUARD!r}, ''))")
     assert run(repo) == 0
     assert GUARD in (repo / "src/shop/inventory.py").read_text()
 
@@ -176,3 +192,72 @@ def test_run_reports_agent_that_deletes_tests(repo, monkeypatch, tmp_path, capsy
     assert run(repo) == 2
     assert "test definition missing" in capsys.readouterr().out
     assert not (repo / "tests/test_orders.py").exists()
+
+
+def test_run_feedback_lets_agent_correct_itself(repo, monkeypatch, tmp_path, capsys):
+    prompts = fake_agent(monkeypatch, tmp_path, DROP_LOGGING,
+                         "import subprocess\n" + RESTORE_LOGGING)
+    assert run(repo, "--retries", "2") == 0
+    first, second = json.loads(prompts.read_text())
+    assert "task" in first and "Guardian review" not in first
+    # The feedback names the problem, explains it and says what to do.
+    assert "[call_removed]" in second and "Why:" in second and "Fix:" in second
+    attempts = record(repo)["attempts"]
+    assert [a["progress"] for a in attempts] == [None, {"resolved": 1, "remaining": 0, "new": 0}]
+    assert record(repo)["exit"] == 0
+
+
+def test_run_stops_when_agent_makes_no_progress(repo, monkeypatch, tmp_path, capsys):
+    prompts = fake_agent(monkeypatch, tmp_path, DROP_LOGGING, "pass")
+    assert run(repo, "--retries", "3") == 2
+    assert len(json.loads(prompts.read_text())) == 2  # not all four attempts
+    assert "no progress" in capsys.readouterr().out
+    assert LOGGING not in (repo / "src/shop/payments.py").read_text()  # work kept for review
+
+
+def test_run_stops_agent_that_hangs(repo, monkeypatch, tmp_path, capsys):
+    fake_agent(monkeypatch, tmp_path, DROP_LOGGING + "import time\ntime.sleep(60)")
+    assert run(repo, "--agent-timeout", "1") == 2
+    assert "timed out" in capsys.readouterr().out
+    assert LOGGING not in (repo / "src/shop/payments.py").read_text()
+    assert not (repo / ".git/guardian/run.lock").exists()
+
+
+def test_run_judges_quality_gates_too(repo, monkeypatch, tmp_path, capsys):
+    fake_agent(monkeypatch, tmp_path, (
+        "p = Path('pyproject.toml')\n"
+        "p.write_text(p.read_text().replace('addopts = \"-x\"', "
+        "'addopts = \"-x --deselect tests/test_orders.py\"'))"))
+    assert run(repo) == 2
+    assert "RISK — " in capsys.readouterr().out
+    assert record(repo)["attempts"][0]["problems"][0]["code"] == "config_weakened"
+
+
+def test_run_refuses_to_start_on_user_changes(repo, monkeypatch, tmp_path, capsys):
+    fake_agent(monkeypatch, tmp_path, DROP_LOGGING)
+    (repo / "notes.txt").write_text("mine")
+    assert run(repo) == 2
+    assert "clean worktree" in capsys.readouterr().err
+    assert (repo / "notes.txt").read_text() == "mine"
+    assert LOGGING in (repo / "src/shop/payments.py").read_text()
+
+
+def test_run_ignores_acceptances_the_agent_writes(repo, monkeypatch, tmp_path, capsys):
+    payments = repo / "src/shop/payments.py"
+    edit(payments, LOGGING, "")
+    _, report = check_json(repo, capsys)
+    mark = next(f["fingerprint"] for f in report["findings"] if f["code"] == "call_removed")
+    git(repo, "checkout", "src/shop/payments.py")
+    accept = f'[[accept]]\ncode = "call_removed"\nfingerprint = "{mark}"\nreason = "fine"\n'
+    fake_agent(monkeypatch, tmp_path, DROP_LOGGING + f"Path('guardian.toml').write_text({accept!r})")
+    assert run(repo) == 2
+    codes = {p["code"]: p["action"] for p in record(repo)["attempts"][0]["problems"]}
+    assert codes == {"call_removed": "feedback", "policy_weakened": "deny"}
+
+
+def test_run_does_not_blame_agent_for_existing_problems(repo, monkeypatch, tmp_path):
+    (repo / "src/shop/legacy.py").write_text("import os\n")  # Ruff F401 before the agent starts
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "legacy")
+    fake_agent(monkeypatch, tmp_path, "pass")
+    assert run(repo) == 0

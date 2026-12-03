@@ -136,19 +136,23 @@ Repairs are subject to structural checks and optional regression verification.
 
 Ambiguous transformations are rejected rather than guessed.
 
-### 05 — AI Agent Integration
+### 05 — AI Agent Supervision
 
-An experimental execution workflow for Codex.
+`guardian run` supervises a coding agent (Codex or Claude Code; the core takes any command
+that accepts a prompt).
 
-1. Capture the original Git baseline.
-2. Run the coding agent.
-3. Execute an explicitly supplied verification command.
-4. Analyze the resulting changes.
-5. Attempt supported deterministic repairs.
-6. Send independent diagnostic feedback.
-7. Retry within a bounded budget.
+1. Fix the starting state: a clean worktree at `HEAD`, verified by an explicit command.
+2. Run the agent, then judge the accumulated change against the starting state with the same
+   analysis as `guardian check` (structure, behavior, quality gates, policy, new Ruff issues).
+3. Restore removed safeguards only when the verification command proves the repair.
+4. Give the agent concrete feedback: each problem with why it matters and what to do, plus
+   what was resolved, what remains and what is new since its previous attempt.
+5. Re-check after every correction, within a bounded number of attempts and time per attempt;
+   stop early when an attempt makes no progress.
 
-The agent receives evidence about its changes instead of relying exclusively on its own judgment.
+The agent is judged by the policy it started with: it cannot accept its own deviations or
+loosen the policy. Guardian never discards work: the agent's changes stay in the worktree for
+review, and the run record is kept in `.git/guardian/run.json`.
 
 ---
 
@@ -232,6 +236,7 @@ guardian pdg before.py after.py function_name
 ```bash
 guardian run codex   # or: claude \
     --retries 3 \
+    --agent-timeout 1800 \
     --verify "python -m pytest -q" \
     --timeout 60 \
     "Implement the requested feature"
